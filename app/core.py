@@ -281,6 +281,10 @@ def normalize_segments(plan: dict[str, Any]) -> list[dict[str, Any]]:
             "source_index": source_index,
             "video_start": round(max(0.0, start), 3),
             "video_end": round(max(0.0, end), 3),
+            # Full Movie Dub uses speech timestamps, not the midpoint visual
+            # coverage boundaries used by legacy Smart Sync.
+            "speech_start": round(max(0.0, _seconds(item.get("gemini_start", item.get("speech_start", start)))), 3),
+            "speech_end": round(max(0.0, _seconds(item.get("gemini_end", item.get("speech_end", end)))), 3),
             "narration": text,
         })
     if not out:
@@ -935,6 +939,159 @@ def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path, volume_percen
         raise RuntimeError(f"Final mux failed:\n{result.stderr[-4000:]}")
 
 
+def fit_audio_to_window(ffmpeg: str, ffprobe: str, source: Path, output: Path,
+                        target_duration: float) -> float:
+    """Fit translated speech to its original window without retiming the picture."""
+    target = max(0.08, float(target_duration))
+    current = probe_wav_duration(ffprobe, source)
+    if current <= 0.05:
+        raise RuntimeError(f"Dub audio duration invalid: {source}")
+    factor = current / target
+    filters: list[str] = []
+    while factor > 2.0:
+        filters.append("atempo=2.0")
+        factor /= 2.0
+    while factor < 0.5:
+        filters.append("atempo=0.5")
+        factor /= 0.5
+    filters += [f"atempo={factor:.8f}", f"atrim=duration={target:.6f}", "apad",
+                f"atrim=duration={target:.6f}", "asetpts=PTS-STARTPTS"]
+    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
+           "-af", ",".join(filters), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output)]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode != 0 or not output.is_file():
+        output.unlink(missing_ok=True)
+        raise RuntimeError(f"Dub audio fitting failed:\n{result.stderr[-3000:]}")
+    return probe_wav_duration(ffprobe, output)
+
+
+def mix_full_movie_dub(ffmpeg: str, ffprobe: str, source_video: Path,
+                       timing: list[dict[str, Any]], output: Path,
+                       volume_percent: int = 100) -> None:
+    """Preserve the complete movie audio timeline and overlay Myanmar dialogue."""
+    if not timing:
+        raise ValueError("Full movie dub requires translated segments")
+    duration = probe_duration(ffprobe, source_video)
+    inputs = ["-i", str(source_video)]
+    graph: list[str] = []
+    intervals: list[str] = []
+    for item in timing:
+        start = max(0.0, float(item["audio_start"]))
+        end = min(duration, float(item["audio_end"]))
+        if end > start + 0.01:
+            intervals.append(f"between(t,{start:.6f},{end:.6f})")
+        inputs += ["-i", str(item["audio_file"])]
+    if not intervals:
+        raise RuntimeError("No valid dialogue windows found for full movie dub")
+    graph.append(f"[0:a]volume=volume=0:enable='{'+'.join(intervals)}',aresample=48000[orig]")
+    labels = ["[orig]"]
+    for index, item in enumerate(timing, start=1):
+        delay_ms = max(0, int(round(float(item["audio_start"]) * 1000)))
+        label = f"dub{index}"
+        graph.append(f"[{index}:a]adelay={delay_ms}:all=1,aresample=48000[{label}]")
+        labels.append(f"[{label}]")
+    graph.append("".join(labels) + f"amix=inputs={len(labels)}:duration=first:dropout_transition=0,"
+                 f"volume={max(0.01, int(volume_percent) / 100.0):.3f},alimiter=limit=0.95:level=disabled[out]")
+    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", *inputs,
+           "-filter_complex", ";".join(graph), "-map", "[out]", "-t", f"{duration:.6f}",
+           "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output)]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode != 0 or not output.is_file():
+        output.unlink(missing_ok=True)
+        raise RuntimeError(f"Full movie dubbed-audio mix failed:\n{result.stderr[-4000:]}")
+
+
+def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
+                           timing: list[dict[str, Any]], video_output: Path,
+                           audio_output: Path, encoder: str = "libx264",
+                           quality: str = "1080") -> None:
+    """Retime only speech windows and preserve every non-speech scene.
+
+    Each dialogue window is stretched/compressed to the generated Myanmar TTS
+    duration. Gaps are copied through the same concat timeline unchanged. The
+    original audio is silent during retimed dialogue windows, while music/SFX
+    in gaps remains in the output; delayed TTS is mixed over that timeline.
+    """
+    if not timing:
+        raise ValueError("Hybrid Full Movie Sync requires translated segments")
+    source_duration = probe_duration(ffprobe, source)
+    timing = sorted(timing, key=lambda row: float(row.get("source_start", row.get("video_start", 0.0))))
+    video_parts: list[str] = []
+    audio_parts: list[str] = []
+    inputs = ["-i", str(source)]
+    cursor_source = 0.0
+    cursor_output = 0.0
+    timeline: list[dict[str, Any]] = []
+    part_index = 0
+
+    for item in timing:
+        start = max(cursor_source, float(item.get("source_start", item.get("video_start", 0.0))))
+        end = min(source_duration, float(item.get("source_end", item.get("video_end", start))))
+        if end <= start + 0.01:
+            continue
+        if start > cursor_source + 0.01:
+            gap = start - cursor_source
+            video_parts.append(f"[0:v]trim=start={cursor_source:.6f}:end={start:.6f},setpts=PTS-STARTPTS[v{part_index}]")
+            audio_parts.append(f"[0:a]atrim=start={cursor_source:.6f}:end={start:.6f},asetpts=PTS-STARTPTS[a{part_index}]")
+            part_index += 1
+            cursor_output += gap
+        target = max(0.08, float(item["audio_duration"]))
+        factor = target / (end - start)
+        video_parts.append(
+            f"[0:v]trim=start={start:.6f}:end={end:.6f},setpts={factor:.9f}*(PTS-STARTPTS),"
+            f"trim=duration={target:.6f},setpts=PTS-STARTPTS[v{part_index}]"
+        )
+        # Silence only this dialogue window in the original track. The source
+        # audio in all gaps is retained, so music/effects are not lost globally.
+        audio_parts.append(
+            f"anullsrc=r=48000:cl=stereo,atrim=duration={target:.6f},asetpts=PTS-STARTPTS[a{part_index}]"
+        )
+        timeline.append({**item, "audio_start": cursor_output, "audio_end": cursor_output + target,
+                        "source_start": start, "source_end": end})
+        cursor_output += target
+        cursor_source = end
+        part_index += 1
+    if cursor_source < source_duration - 0.01:
+        video_parts.append(f"[0:v]trim=start={cursor_source:.6f}:end={source_duration:.6f},setpts=PTS-STARTPTS[v{part_index}]")
+        audio_parts.append(f"[0:a]atrim=start={cursor_source:.6f}:end={source_duration:.6f},asetpts=PTS-STARTPTS[a{part_index}]")
+        part_index += 1
+    if not timeline or not video_parts:
+        raise RuntimeError("No valid speech windows found for Hybrid Full Movie Sync")
+
+    graph = video_parts + audio_parts
+    video_labels = "".join(f"[v{i}]" for i in range(part_index) if any(f"[v{i}]" in x for x in video_parts))
+    audio_labels = "".join(f"[a{i}]" for i in range(part_index) if any(f"[a{i}]" in x for x in audio_parts))
+    video_count = sum(1 for x in video_parts if "[v" in x)
+    audio_count = sum(1 for x in audio_parts if "[a" in x)
+    graph.append(video_labels + f"concat=n={video_count}:v=1:a=0[vout]")
+    graph.append(audio_labels + f"concat=n={audio_count}:v=0:a=1[base]")
+    tts_labels = ["[base]"]
+    for index, item in enumerate(timeline, start=1):
+        inputs += ["-i", str(item["audio_file"])]
+        delay = max(0, int(round(float(item["audio_start"]) * 1000)))
+        label = f"tts{index}"
+        graph.append(f"[{index}:a]adelay={delay}:all=1,aresample=48000[{label}]")
+        tts_labels.append(f"[{label}]")
+    graph.append("".join(tts_labels) + f"amix=inputs={len(tts_labels)}:duration=first:dropout_transition=0[outa]")
+    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", *inputs,
+           "-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[outa]",
+           *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
+           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(video_output)]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode != 0 or not video_output.is_file():
+        video_output.unlink(missing_ok=True)
+        raise RuntimeError(f"Hybrid Full Movie Sync render failed:\n{result.stderr[-4000:]}")
+    # Extract the already-synchronised audio to the expected WAV checkpoint.
+    extract = subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(video_output),
+         "-map", "0:a:0", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(audio_output)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    if extract.returncode != 0 or not audio_output.is_file():
+        audio_output.unlink(missing_ok=True)
+        raise RuntimeError(f"Hybrid Full Movie Sync audio extraction failed:\n{extract.stderr[-3000:]}")
+
+
 
 def _clamp01(value: Any, default: float = 0.0) -> float:
     try:
@@ -1303,6 +1460,7 @@ class EdgeSmartSync:
         output_ratio: str = "16:9",
         frame_fill: str = "blur",
         video_quality: str = "1080",
+        full_movie_dub: bool = False,
         overlays: dict[str, Any] | None = None,
         log: LogFn = _noop,
         progress: Callable[[int, int, str], None] | None = None,
@@ -1325,6 +1483,7 @@ class EdgeSmartSync:
         self.output_ratio = output_ratio if output_ratio in OUTPUT_RATIOS else "16:9"
         self.frame_fill = frame_fill if frame_fill in FRAME_FILLS else "blur"
         self.video_quality = globals()["video_quality"](video_quality)
+        self.full_movie_dub = bool(full_movie_dub)
         self.smooth_freeze_fallback = bool(smooth_freeze_fallback)
         self.max_freeze_hold = max(0.15, min(float(max_freeze_hold), 1.50))
         self.render_final_video = bool(render_final_video)
@@ -1394,7 +1553,10 @@ class EdgeSmartSync:
         self.log(f"🧩 Timestamp segments: {len(segments)}")
         self.log(f"🎙️ TTS: {tts_label} | Voice: {self.voice}"
                  + (" · one narrator for the whole video" if provider == "gemini" else ""))
-        self.log(f"🎞️ Smart Sync: Exact Recap timing — distributed freeze fallback={'ON' if self.smooth_freeze_fallback else 'OFF'}")
+        if self.full_movie_dub:
+            self.log("🎞️ Full Movie Dub: original picture timeline preserved; Myanmar dialogue is placed at source timestamps")
+        else:
+            self.log(f"🎞️ Smart Sync: Exact Recap timing — distributed freeze fallback={'ON' if self.smooth_freeze_fallback else 'OFF'}")
         try:
             source_w, source_h = probe_video_size(self.ffprobe, source)
         except Exception as exc:  # only the frame shape depends on it: Original falls back to 16:9
@@ -1422,7 +1584,7 @@ class EdgeSmartSync:
         checkpoint_lock = threading.Lock()
         timing: list[dict[str, Any]] = []
         audio_parts: list[Path] = []
-        producer_state = {"cursor": 0.0, "tts_total": 0.0, "frames_done": 0}
+        producer_state = {"cursor": 0.0, "source_cursor": 0.0, "tts_total": 0.0, "frames_done": 0}
         short_pauses = bool(self.short_pauses)
         tts_total = 0.0
         encoders = ffmpeg_encoders(self.ffmpeg) if self.render_final_video else set()
@@ -1491,15 +1653,27 @@ class EdgeSmartSync:
                     dst, paths.tts_parts.parent / "tts_parts_short" / dst.name,
                     min_duration=window / self.max_video_speed,
                 )
-            start_time = producer_state["cursor"]
-            end_time = start_time + duration
-            producer_state["cursor"] = end_time
-            frame_count, producer_state["frames_done"] = next_cumulative_frame_count(
-                end_time, int(producer_state["frames_done"]), fps=30
-            )
+            if self.full_movie_dub:
+                speech_start = max(0.0, float(seg.get("speech_start", seg["video_start"])))
+                speech_end = max(speech_start + 0.08, float(seg.get("speech_end", seg["video_end"])))
+                gap = max(0.0, speech_start - float(producer_state["source_cursor"]))
+                start_time = float(producer_state["cursor"]) + gap
+                end_time = start_time + duration
+                producer_state["source_cursor"] = speech_end
+                producer_state["cursor"] = end_time
+                frame_count = 0
+            else:
+                start_time = producer_state["cursor"]
+                end_time = start_time + duration
+                producer_state["cursor"] = end_time
+                frame_count, producer_state["frames_done"] = next_cumulative_frame_count(
+                    end_time, int(producer_state["frames_done"]), fps=30
+                )
             item = {
                 "segment_id": seg["segment_id"], "source_index": seg["source_index"],
                 "video_start": seg["video_start"], "video_end": seg["video_end"],
+                "source_start": float(seg.get("speech_start", seg["video_start"])),
+                "source_end": float(seg.get("speech_end", seg["video_end"])),
                 # Keep sub-millisecond precision in the absolute timeline. The
                 # WAV sample count is the clock; rounding each segment to 3 decimals
                 # can otherwise throw away measurable time across thousands of lines.
@@ -1583,7 +1757,7 @@ class EdgeSmartSync:
             payload["dst"] = str(dst)
             return payload
 
-        if self.render_final_video:
+        if self.render_final_video and not self.full_movie_dub:
             pipeline_consumer = consume_video
         else:
             pipeline_consumer = lambda payload: payload
@@ -1600,8 +1774,15 @@ class EdgeSmartSync:
         cursor = float(producer_state["cursor"])
         if short_pauses:
             self.log(f"✂️ Short pauses: Edge TTS silence trimmed · voice {tts_total / 60:.1f} → {cursor / 60:.1f} min (~0.25 s between lines; picture never cut for it)")
-        self.log("🔗 Timestamp audio parts concat...")
-        concat_audio(self.ffmpeg, audio_parts, paths.voice, paths.work)
+        if self.full_movie_dub:
+            self.log("🔗 Hybrid Full Movie Sync — retiming dialogue windows only; preserving all other scenes...")
+            render_full_movie_sync(
+                self.ffmpeg, self.ffprobe, source, timing, paths.synced_video_noaudio,
+                paths.voice, encoder=encoder, quality=self.video_quality,
+            )
+        else:
+            self.log("🔗 Timestamp audio parts concat...")
+            concat_audio(self.ffmpeg, audio_parts, paths.voice, paths.work)
         final_audio_duration = probe_wav_duration(self.ffprobe, paths.voice)
         self.log(f"✅ {paths.voice.name} = {final_audio_duration:.2f}s")
         sync_segments = [
@@ -1622,11 +1803,15 @@ class EdgeSmartSync:
         if not self.render_final_video:
             self.log("✅ Audio + Smart Sync plan READY (final video render skipped).")
             return {"audio": str(paths.voice), "plan": str(paths.plan), "final": None, "segments": len(timing)}
-        video_parts = [Path(result["dst"]) for result in pipeline_results]
-        self.log("🔗 Smart Sync video parts concat...")
-        concat_video_parts(self.ffmpeg, video_parts, paths.synced_video_noaudio, paths.work)
-        self._log_sync_check(paths, segments, checkpoint)
-        video_for_mux = paths.synced_video_noaudio
+        if self.full_movie_dub:
+            video_for_mux = paths.synced_video_noaudio
+            self.log("🎬 Original movie scenes preserved — only dialogue windows were speed/slow adjusted")
+        else:
+            video_parts = [Path(result["dst"]) for result in pipeline_results]
+            self.log("🔗 Smart Sync video parts concat...")
+            concat_video_parts(self.ffmpeg, video_parts, paths.synced_video_noaudio, paths.work)
+            self._log_sync_check(paths, segments, checkpoint)
+            video_for_mux = paths.synced_video_noaudio
         render_overlays = dict(self.overlays)
         subtitle_style = render_overlays.get("subtitles") or {}
         if subtitle_style.get("enabled", False):

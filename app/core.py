@@ -1117,7 +1117,18 @@ def _render_hybrid_parts_fallback(ffmpeg: str, ffprobe: str, source: Path,
     mr = subprocess.run(mix_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if mr.returncode != 0 or not mixed_audio.is_file():
         raise RuntimeError(f"Hybrid fallback TTS mix failed:\n{mr.stderr[-3000:]}")
-    mixed_audio.replace(audio_output)
+    # CFR concat rounds every piece to whole frames. Align the audio clock to
+    # the resulting picture so the strict pre-mux audit does not reject a
+    # harmless sub-second tail difference on long videos.
+    video_duration = probe_duration(ffprobe, video_output)
+    aligned_audio = work / "aligned_audio.wav"
+    align_cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(mixed_audio),
+                 "-af", f"apad,atrim=duration={video_duration:.6f},asetpts=PTS-STARTPTS",
+                 "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(aligned_audio)]
+    ar = subprocess.run(align_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if ar.returncode != 0 or not aligned_audio.is_file():
+        raise RuntimeError(f"Hybrid fallback audio alignment failed:\n{ar.stderr[-3000:]}")
+    aligned_audio.replace(audio_output)
 
 
 def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,

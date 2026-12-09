@@ -131,6 +131,42 @@ class HybridAudioTests(unittest.TestCase):
             unsupported = next(cmd for cmd in calls if "-filter_complex_script" in cmd)
             self.assertIn("-filter_complex_script", unsupported)
 
+    def test_fallback_aligns_mixed_audio_to_cfr_video_duration(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "source.mp4"
+            video_output = root / "video.mp4"
+            audio_output = root / "audio.wav"
+            tts = root / "tts.wav"
+            source.write_bytes(b"source")
+            tts.write_bytes(b"tts")
+            calls = []
+
+            def fake_run(cmd, **_kwargs):
+                calls.append(cmd)
+                Path(cmd[-1]).write_bytes(b"rendered")
+                return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+            def fake_concat(_ffmpeg, _parts, output, _work):
+                output.write_bytes(b"concat")
+
+            timing = [{"source_start": 0.0, "source_end": 1.0,
+                       "audio_duration": 1.5, "audio_start": 0.0,
+                       "audio_file": str(tts)}]
+            with mock.patch.object(core, "probe_duration", side_effect=[10.0, 3.0]), \
+                 mock.patch.object(core.subprocess, "run", side_effect=fake_run), \
+                 mock.patch.object(core, "concat_video_parts", side_effect=fake_concat), \
+                 mock.patch.object(core, "concat_audio", side_effect=fake_concat), \
+                 mock.patch.object(core, "_build_hybrid_tts_timeline", side_effect=fake_concat):
+                core._render_hybrid_parts_fallback(
+                    "ffmpeg", "ffprobe", source, timing, video_output, audio_output,
+                    "libx264", "1080", True, 18,
+                )
+
+            alignment = calls[-1]
+            self.assertIn("apad,atrim=duration=3.000000,asetpts=PTS-STARTPTS", alignment)
+            self.assertTrue(audio_output.is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

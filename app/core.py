@@ -1085,9 +1085,13 @@ def _render_hybrid_parts_fallback(ffmpeg: str, ffprobe: str, source: Path,
         if vr.returncode != 0 or not vout.is_file():
             raise RuntimeError(f"Hybrid fallback video part failed:\n{vr.stderr[-3000:]}")
         if is_dialogue and preserve_bgm_sfx:
+            fade_out_start = max(0.04, target - 0.04)
             af = [f"atrim=start={start:.6f}:end={end:.6f}", "asetpts=PTS-STARTPTS",
                   *_atempo_filters_for_duration(end - start, target),
                   f"atrim=duration={target:.6f}", f"volume={duck:.3f}",
+                  "lowpass=f=1800",
+                  "afade=t=in:st=0:d=0.04",
+                  f"afade=t=out:st={fade_out_start:.6f}:d=0.04",
                   "aresample=48000", "asetpts=PTS-STARTPTS"]
             acmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
                     "-af", ",".join(af), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(aout)]
@@ -1181,12 +1185,20 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
         source_window = end - start
         duck = max(0.0, min(1.0, int(original_audio_duck_percent) / 100.0))
         if preserve_bgm_sfx:
+            fade_out_start = max(0.04, target - 0.04)
             audio_filters = [
                 f"[0:a]atrim=start={start:.6f}:end={end:.6f}",
                 "asetpts=PTS-STARTPTS",
                 *_atempo_filters_for_duration(source_window, target),
                 f"atrim=duration={target:.6f}",
                 f"volume={duck:.3f}",
+                # The retimed original track can produce a pitched, metallic
+                # speech residue under fast/slow dialogue windows. Keep the
+                # low-frequency BGM/SFX bed, suppress vocal intelligibility,
+                # and fade the window edges to avoid clicks.
+                "lowpass=f=1800",
+                "afade=t=in:st=0:d=0.04",
+                f"afade=t=out:st={fade_out_start:.6f}:d=0.04",
                 "aresample=48000",
                 "asetpts=PTS-STARTPTS",
             ]

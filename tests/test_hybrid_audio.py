@@ -60,6 +60,8 @@ class HybridAudioTests(unittest.TestCase):
             graph = calls[2]
             self.assertIn("volume=0.180", graph)
             self.assertIn("atempo=0.66666667", graph)
+            self.assertIn("lowpass=f=1800", graph)
+            self.assertIn("afade=t=in:st=0:d=0.04", graph)
             self.assertNotIn("anullsrc", graph)
             self.assertTrue(video_output.is_file())
             self.assertTrue(audio_output.is_file())

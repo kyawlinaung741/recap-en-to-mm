@@ -35,6 +35,8 @@ class HybridAudioTests(unittest.TestCase):
 
             def fake_run(cmd, **_kwargs):
                 calls.append(cmd)
+                if "-filter_complex_script" in cmd:
+                    calls.append(Path(cmd[cmd.index("-filter_complex_script") + 1]).read_text(encoding="utf-8"))
                 Path(cmd[-1]).write_bytes(b"rendered")
                 return SimpleNamespace(returncode=0, stderr="", stdout="")
 
@@ -55,8 +57,7 @@ class HybridAudioTests(unittest.TestCase):
                     original_audio_duck_percent=18,
                 )
 
-            render_cmd = calls[0]
-            graph = render_cmd[render_cmd.index("-filter_complex") + 1]
+            graph = calls[2]
             self.assertIn("volume=0.180", graph)
             self.assertIn("atempo=0.66666667", graph)
             self.assertNotIn("anullsrc", graph)
@@ -72,6 +73,8 @@ class HybridAudioTests(unittest.TestCase):
             tts.write_bytes(b"tts")
 
             def fake_run(cmd, **_kwargs):
+                if "-filter_complex_script" in cmd:
+                    fake_run.graph = Path(cmd[cmd.index("-filter_complex_script") + 1]).read_text(encoding="utf-8")
                 Path(cmd[-1]).write_bytes(b"rendered")
                 return SimpleNamespace(returncode=0, stderr="", stdout="")
 
@@ -91,7 +94,7 @@ class HybridAudioTests(unittest.TestCase):
                     video_output, audio_output, preserve_bgm_sfx=False,
                 )
 
-            graph = run.call_args_list[0].args[0][run.call_args_list[0].args[0].index("-filter_complex") + 1]
+            graph = fake_run.graph
             self.assertIn("anullsrc", graph)
             self.assertNotIn("volume=0.180", graph)
 

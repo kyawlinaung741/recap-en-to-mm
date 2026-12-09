@@ -49,6 +49,8 @@ class VoiceSpeedTests(unittest.TestCase):
 
             def fake_run(cmd, **_kwargs):
                 calls.append(cmd)
+                if "-filter_complex_script" in cmd:
+                    calls.append(Path(cmd[cmd.index("-filter_complex_script") + 1]).read_text(encoding="utf-8"))
                 Path(cmd[-1]).write_bytes(b"rendered")
                 return SimpleNamespace(returncode=0, stderr="", stdout="")
 
@@ -65,8 +67,7 @@ class VoiceSpeedTests(unittest.TestCase):
                     "ffmpeg", "ffprobe", root / "source.mp4", timing,
                     video_output, audio_output, preserve_bgm_sfx=True,
                 )
-            render_cmd = calls[0]
-            return render_cmd[render_cmd.index("-filter_complex") + 1]
+            return calls[2]
 
     def test_faster_voice_retimes_video_and_original_audio_together(self):
         graph = self._render_graph_for_target(1.5)

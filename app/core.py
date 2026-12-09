@@ -1015,6 +1015,36 @@ def _atempo_filters_for_duration(source_duration: float, target_duration: float)
     return filters
 
 
+def _build_hybrid_tts_timeline(ffmpeg: str, timing: list[dict[str, Any]], output: Path,
+                               work_dir: Path) -> Path:
+    """Build one TTS timeline WAV so Windows does not receive hundreds of -i paths."""
+    import wave
+
+    parts: list[Path] = []
+    cursor = 0.0
+    silence_dir = work_dir / "hybrid_silence"
+    silence_dir.mkdir(parents=True, exist_ok=True)
+    for index, item in enumerate(timing):
+        start = max(cursor, float(item["audio_start"]))
+        gap = start - cursor
+        if gap > 0.0005:
+            silence = silence_dir / f"silence_{index:06d}.wav"
+            frames = max(1, int(round(gap * 48000)))
+            with wave.open(str(silence), "wb") as writer:
+                writer.setnchannels(2)
+                writer.setsampwidth(2)
+                writer.setframerate(48000)
+                writer.writeframes(b"\x00\x00\x00\x00" * frames)
+            parts.append(silence)
+            cursor += frames / 48000.0
+        parts.append(Path(item["audio_file"]))
+        cursor = start + max(0.0, float(item["audio_duration"]))
+    if not parts:
+        raise RuntimeError("Hybrid Full Movie Sync has no TTS audio parts")
+    concat_audio(ffmpeg, parts, output, work_dir)
+    return output
+
+
 def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                            timing: list[dict[str, Any]], video_output: Path,
                            audio_output: Path, encoder: str = "libx264",
@@ -1033,6 +1063,9 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
     timing = sorted(timing, key=lambda row: float(row.get("source_start", row.get("video_start", 0.0))))
     video_parts: list[str] = []
     audio_parts: list[str] = []
+    work_dir = video_output.parent / "hybrid_work"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    tts_timeline = work_dir / "tts_timeline.wav"
     inputs = ["-i", str(source)]
     cursor_source = 0.0
     cursor_output = 0.0
@@ -1095,19 +1128,20 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
     audio_count = sum(1 for x in audio_parts if "[a" in x)
     graph.append(video_labels + f"concat=n={video_count}:v=1:a=0[vout]")
     graph.append(audio_labels + f"concat=n={audio_count}:v=0:a=1[base]")
-    tts_labels = ["[base]"]
-    for index, item in enumerate(timeline, start=1):
-        inputs += ["-i", str(item["audio_file"])]
-        delay = max(0, int(round(float(item["audio_start"]) * 1000)))
-        label = f"tts{index}"
-        graph.append(f"[{index}:a]adelay={delay}:all=1,aresample=48000[{label}]")
-        tts_labels.append(f"[{label}]")
-    graph.append("".join(tts_labels) + f"amix=inputs={len(tts_labels)}:duration=first:dropout_transition=0[outa]")
+    _build_hybrid_tts_timeline(ffmpeg, timeline, tts_timeline, work_dir)
+    inputs += ["-i", str(tts_timeline)]
+    graph.append("[base]aresample=48000[base48000];"
+                 "[1:a]aresample=48000[tts48000];"
+                 "[base48000][tts48000]amix=inputs=2:duration=first:"
+                 "dropout_transition=0[outa]")
+    filter_script = work_dir / "hybrid_filter_complex.txt"
+    filter_script.write_text(";".join(graph), encoding="utf-8")
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", *inputs,
-           "-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[outa]",
+           "-filter_complex_script", str(filter_script), "-map", "[vout]", "-map", "[outa]",
            *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(video_output)]
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    filter_script.unlink(missing_ok=True)
     if result.returncode != 0 or not video_output.is_file():
         video_output.unlink(missing_ok=True)
         raise RuntimeError(f"Hybrid Full Movie Sync render failed:\n{result.stderr[-4000:]}")

@@ -941,12 +941,31 @@ def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path, volume_percen
 
 def fit_audio_to_window(ffmpeg: str, ffprobe: str, source: Path, output: Path,
                         target_duration: float) -> float:
-    """Fit translated speech to its original window without retiming the picture."""
+    """Fit translated speech to its original window without pitch artifacts."""
     target = max(0.08, float(target_duration))
     current = probe_wav_duration(ffprobe, source)
     if current <= 0.05:
         raise RuntimeError(f"Dub audio duration invalid: {source}")
     factor = current / target
+    # rubberband changes tempo while holding pitch/formants, which avoids the
+    # metallic or squeaky narrator sound that can appear when atempo is pushed
+    # hard to fit a short source dialogue window. Older FFmpeg builds may not
+    # ship the filter, so retain an atempo fallback for compatibility.
+    rubberband_filters = [
+        f"rubberband=tempo={factor:.8f}:pitch=1:formant=preserved",
+        f"atrim=duration={target:.6f}", "apad",
+        f"atrim=duration={target:.6f}", "asetpts=PTS-STARTPTS",
+    ]
+    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
+           "-af", ",".join(rubberband_filters), "-ar", "48000", "-ac", "2",
+           "-c:a", "pcm_s16le", str(output)]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode == 0 and output.is_file():
+        return probe_wav_duration(ffprobe, output)
+    output.unlink(missing_ok=True)
+    if "rubberband" not in (result.stderr or "").lower() and "no such filter" not in (result.stderr or "").lower():
+        raise RuntimeError(f"Dub audio fitting failed:\n{result.stderr[-3000:]}")
+
     filters: list[str] = []
     while factor > 2.0:
         filters.append("atempo=2.0")

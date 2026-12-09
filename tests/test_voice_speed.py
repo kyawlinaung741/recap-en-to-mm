@@ -83,6 +83,27 @@ class VoiceSpeedTests(unittest.TestCase):
         self.assertIn("trim=start=0.000000:end=2.000000", graph)
         self.assertIn("volume=0.180", graph)
 
+    def test_full_movie_voice_fit_keeps_original_window_duration(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "tts.wav"
+            output = root / "window.wav"
+            source.write_bytes(b"tts")
+            calls = []
+
+            def fake_run(cmd, **_kwargs):
+                calls.append(cmd)
+                Path(cmd[-1]).write_bytes(b"fitted")
+                return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+            with mock.patch.object(core, "probe_wav_duration", side_effect=[6.0, 3.0]), \
+                 mock.patch.object(core.subprocess, "run", side_effect=fake_run):
+                duration = core.fit_audio_to_window("ffmpeg", "ffprobe", source, output, 3.0)
+
+            self.assertEqual(duration, 3.0)
+            self.assertIn("atempo=2.00000000", calls[0][calls[0].index("-af") + 1])
+            self.assertIn("atrim=duration=3.000000", calls[0][calls[0].index("-af") + 1])
+
 
 if __name__ == "__main__":
     unittest.main()

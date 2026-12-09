@@ -6,7 +6,7 @@ Full Movie Dub · Whisper + Gemini · Microsoft Edge TTS (Myanmar)
 
 > English: turns a recap/story video narrated in English, Chinese, Hindi, Korean … (detected by itself)
 > into the same complete movie with Myanmar (Burmese) dialogue. The original picture timeline is preserved;
-> Myanmar TTS is placed at the original speech timestamps, while original music/effects remain outside dialogue.
+> Myanmar TTS is placed at the original speech timestamps, while original music/effects remain audible under the ducked voice.
 > A second tab, **Splitter**, cuts long videos into parts.
 > See the [English section](#english) below.
 
@@ -140,7 +140,7 @@ Title / Logo / စာ / စာတန်း အရွယ်တွေကို fra
 - မူရင်း video stream ကို scene အဖြစ် မဖယ်ရှားပါ။ မူရင်း movie ရဲ့ ပထမ frame ကနေ နောက်ဆုံး frame အထိ visual story အားလုံးကို ဆက်ထားပါတယ်။
 - Whisper ရဲ့ မူရင်း speech timestamps ကို အခြေခံပြီး မြန်မာ TTS ကြာချိန်ကို တိုင်းပါတယ်။ TTS ပိုရှည်ရင် အဲဒီ dialogue window ကိုပဲ နှေးပေးပြီး ပိုတိုရင် အဲဒီ window ကိုပဲ မြန်ပေးပါတယ်။
 - Dialogue မဟုတ်တဲ့ gap/scene တွေကို မူရင်း speed နဲ့ ဆက်ထားပါတယ်။ ဒါကြောင့် movie တစ်ခုလုံး မဖြတ်ဘဲ စကားပြောခန်းမှာပဲ အသံနဲ့ရုပ် ပိုကိုက်ပါတယ်။
-- မြန်မာအသံဝင်နေတဲ့ dialogue window အတွင်း မူရင်း audio ကို mute/duck လုပ်ပြီး dialogue မရှိတဲ့အချိန်မှာ မူရင်း background music နှင့် sound effects ကို ဆက်ထားပါတယ်။
+- Production Tools ထဲက **Keep BGM / SFX under Myanmar voice** ကို ဖွင့်ထားရင် dialogue window ကို target duration နဲ့ကိုက်အောင် retime လုပ်ပြီး မူရင်း audio ကို အသံလျှော့ထားပါတယ်။ ဒါကြောင့် မူရင်း background music နဲ့ sound effects တွေက မြန်မာအသံအောက်မှာ ဆက်ကြားရပါတယ်။ ပိတ်ထားရင် dialogue window ထဲက မူရင်း audio ကို mute လုပ်တဲ့ ယခင် behavior ကို သုံးပါတယ်။
 - ထို့ကြောင့် movie scene တွေ မဖြတ်သွားဘဲ မူရင်းဇာတ်လမ်း flow အတိုင်း ကြည့်ရပြီး စကားပြောနေရာမှာ မြန်မာလို ကြားရပါတယ်။
 
 `full_movie_dub` ကို `false` ထားလျှင် အောက်က legacy Smart Sync mode ကို ပြန်သုံးနိုင်ပါတယ်။

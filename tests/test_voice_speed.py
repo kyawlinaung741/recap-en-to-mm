@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "app"
+if str(APP) not in sys.path:
+    sys.path.insert(0, str(APP))
+
+import core
+from controller import _format_edge_rate, _parse_edge_rate_percent
+
+
+class VoiceSpeedTests(unittest.TestCase):
+    def test_speed_control_formats_and_clamps_edge_rate(self):
+        self.assertEqual(_format_edge_rate(15), "+15%")
+        self.assertEqual(_format_edge_rate(-10), "-10%")
+        self.assertEqual(_format_edge_rate(999), "+100%")
+        self.assertEqual(_format_edge_rate(-999), "-50%")
+        self.assertEqual(_parse_edge_rate_percent("+15%"), 15)
+        self.assertEqual(_parse_edge_rate_percent("-10%"), -10)
+
+    def test_speed_change_invalidates_cached_tts_fingerprint(self):
+        segment = {
+            "video_start": 4.0,
+            "video_end": 7.0,
+            "narration": "မြန်မာစာကြောင်း စမ်းသပ်ချက်",
+        }
+        normal = core.segment_fingerprint(segment, "my-MM-Thiha|rate=+0%|pitch=+0Hz")
+        faster = core.segment_fingerprint(segment, "my-MM-Thiha|rate=+15%|pitch=+0Hz")
+        slower = core.segment_fingerprint(segment, "my-MM-Thiha|rate=-10%|pitch=+0Hz")
+        self.assertNotEqual(normal, faster)
+        self.assertNotEqual(normal, slower)
+        self.assertNotEqual(faster, slower)
+
+    def _render_graph_for_target(self, target: float) -> str:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            video_output = root / "video.mp4"
+            audio_output = root / "audio.wav"
+            tts = root / "tts.wav"
+            tts.write_bytes(b"tts")
+            calls = []
+
+            def fake_run(cmd, **_kwargs):
+                calls.append(cmd)
+                Path(cmd[-1]).write_bytes(b"rendered")
+                return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+            timing = [{
+                "source_start": 2.0,
+                "source_end": 5.0,
+                "audio_duration": target,
+                "audio_file": str(tts),
+            }]
+            with mock.patch.object(core, "probe_duration", return_value=10.0), mock.patch.object(
+                core.subprocess, "run", side_effect=fake_run
+            ):
+                core.render_full_movie_sync(
+                    "ffmpeg", "ffprobe", root / "source.mp4", timing,
+                    video_output, audio_output, preserve_bgm_sfx=True,
+                )
+            render_cmd = calls[0]
+            return render_cmd[render_cmd.index("-filter_complex") + 1]
+
+    def test_faster_voice_retimes_video_and_original_audio_together(self):
+        graph = self._render_graph_for_target(1.5)
+        self.assertIn("setpts=0.500000000*(PTS-STARTPTS)", graph)
+        self.assertIn("atempo=2.00000000", graph)
+        self.assertIn("trim=start=0.000000:end=2.000000", graph)
+        self.assertIn("volume=0.180", graph)
+
+    def test_slower_voice_retimes_video_and_original_audio_together(self):
+        graph = self._render_graph_for_target(4.5)
+        self.assertIn("setpts=1.500000000*(PTS-STARTPTS)", graph)
+        self.assertIn("atempo=0.66666667", graph)
+        self.assertIn("trim=start=0.000000:end=2.000000", graph)
+        self.assertIn("volume=0.180", graph)
+
+
+if __name__ == "__main__":
+    unittest.main()

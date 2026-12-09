@@ -64,6 +64,7 @@ def main() -> int:
             frame_fill=str(cfg.get("frame_fill", "blur")),
             video_quality=str(cfg.get("video_quality", "1080")),
             full_movie_dub=bool(cfg.get("full_movie_dub", True)),
+            preserve_bgm_sfx=bool(cfg.get("preserve_bgm_sfx", True)),
             overlays=cfg.get("overlays") or {},
             log=log,
             progress=progress,

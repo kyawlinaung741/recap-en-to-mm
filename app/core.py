@@ -1001,16 +1001,31 @@ def mix_full_movie_dub(ffmpeg: str, ffprobe: str, source_video: Path,
         raise RuntimeError(f"Full movie dubbed-audio mix failed:\n{result.stderr[-4000:]}")
 
 
+def _atempo_filters_for_duration(source_duration: float, target_duration: float) -> list[str]:
+    """Return valid FFmpeg atempo filters to fit source audio to a target window."""
+    factor = max(0.01, float(source_duration)) / max(0.01, float(target_duration))
+    filters: list[str] = []
+    while factor > 2.0:
+        filters.append("atempo=2.0")
+        factor /= 2.0
+    while factor < 0.5:
+        filters.append("atempo=0.5")
+        factor /= 0.5
+    filters.append(f"atempo={factor:.8f}")
+    return filters
+
+
 def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                            timing: list[dict[str, Any]], video_output: Path,
                            audio_output: Path, encoder: str = "libx264",
-                           quality: str = "1080") -> None:
+                           quality: str = "1080", preserve_bgm_sfx: bool = True,
+                           original_audio_duck_percent: int = 18) -> None:
     """Retime only speech windows and preserve every non-speech scene.
 
     Each dialogue window is stretched/compressed to the generated Myanmar TTS
     duration. Gaps are copied through the same concat timeline unchanged. The
-    original audio is silent during retimed dialogue windows, while music/SFX
-    in gaps remains in the output; delayed TTS is mixed over that timeline.
+    original audio is ducked during retimed dialogue windows, while music/SFX
+    remain audible; delayed TTS is mixed over that timeline.
     """
     if not timing:
         raise ValueError("Hybrid Full Movie Sync requires translated segments")
@@ -1041,11 +1056,26 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
             f"[0:v]trim=start={start:.6f}:end={end:.6f},setpts={factor:.9f}*(PTS-STARTPTS),"
             f"trim=duration={target:.6f},setpts=PTS-STARTPTS[v{part_index}]"
         )
-        # Silence only this dialogue window in the original track. The source
-        # audio in all gaps is retained, so music/effects are not lost globally.
-        audio_parts.append(
-            f"anullsrc=r=48000:cl=stereo,atrim=duration={target:.6f},asetpts=PTS-STARTPTS[a{part_index}]"
-        )
+        # Keep BGM/SFX inside retimed dialogue windows, but lower the original
+        # mixed track so Myanmar TTS remains intelligible. When disabled, retain
+        # the previous hard-mute behavior for users who need a clean voice track.
+        source_window = end - start
+        duck = max(0.0, min(1.0, int(original_audio_duck_percent) / 100.0))
+        if preserve_bgm_sfx:
+            audio_filters = [
+                f"[0:a]atrim=start={start:.6f}:end={end:.6f}",
+                "asetpts=PTS-STARTPTS",
+                *_atempo_filters_for_duration(source_window, target),
+                f"atrim=duration={target:.6f}",
+                f"volume={duck:.3f}",
+                "aresample=48000",
+                "asetpts=PTS-STARTPTS",
+            ]
+            audio_parts.append(f"{','.join(audio_filters)}[a{part_index}]")
+        else:
+            audio_parts.append(
+                f"anullsrc=r=48000:cl=stereo,atrim=duration={target:.6f},asetpts=PTS-STARTPTS[a{part_index}]"
+            )
         timeline.append({**item, "audio_start": cursor_output, "audio_end": cursor_output + target,
                         "source_start": start, "source_end": end})
         cursor_output += target
@@ -1461,6 +1491,8 @@ class EdgeSmartSync:
         frame_fill: str = "blur",
         video_quality: str = "1080",
         full_movie_dub: bool = False,
+        preserve_bgm_sfx: bool = True,
+        original_audio_duck_percent: int = 18,
         overlays: dict[str, Any] | None = None,
         log: LogFn = _noop,
         progress: Callable[[int, int, str], None] | None = None,
@@ -1484,6 +1516,8 @@ class EdgeSmartSync:
         self.frame_fill = frame_fill if frame_fill in FRAME_FILLS else "blur"
         self.video_quality = globals()["video_quality"](video_quality)
         self.full_movie_dub = bool(full_movie_dub)
+        self.preserve_bgm_sfx = bool(preserve_bgm_sfx)
+        self.original_audio_duck_percent = max(0, min(int(original_audio_duck_percent), 100))
         self.smooth_freeze_fallback = bool(smooth_freeze_fallback)
         self.max_freeze_hold = max(0.15, min(float(max_freeze_hold), 1.50))
         self.render_final_video = bool(render_final_video)
@@ -1555,6 +1589,8 @@ class EdgeSmartSync:
                  + (" · one narrator for the whole video" if provider == "gemini" else ""))
         if self.full_movie_dub:
             self.log("🎞️ Full Movie Dub: original picture timeline preserved; Myanmar dialogue is placed at source timestamps")
+            self.log("🎚️ Original BGM/SFX: ducked under Myanmar voice" if self.preserve_bgm_sfx else
+                     "🔇 Original dialogue windows: muted; BGM/SFX ducking OFF")
         else:
             self.log(f"🎞️ Smart Sync: Exact Recap timing — distributed freeze fallback={'ON' if self.smooth_freeze_fallback else 'OFF'}")
         try:
@@ -1779,6 +1815,8 @@ class EdgeSmartSync:
             render_full_movie_sync(
                 self.ffmpeg, self.ffprobe, source, timing, paths.synced_video_noaudio,
                 paths.voice, encoder=encoder, quality=self.video_quality,
+                preserve_bgm_sfx=self.preserve_bgm_sfx,
+                original_audio_duck_percent=self.original_audio_duck_percent,
             )
         else:
             self.log("🔗 Timestamp audio parts concat...")

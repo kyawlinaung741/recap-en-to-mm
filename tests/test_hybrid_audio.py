@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "app"
+if str(APP) not in sys.path:
+    sys.path.insert(0, str(APP))
+
+import core
+
+
+class HybridAudioTests(unittest.TestCase):
+    def test_atempo_filters_stay_within_ffmpeg_limits(self):
+        fast = core._atempo_filters_for_duration(12.0, 1.0)
+        slow = core._atempo_filters_for_duration(1.0, 12.0)
+        self.assertEqual(fast[:3], ["atempo=2.0"] * 3)
+        self.assertEqual(slow[:3], ["atempo=0.5"] * 3)
+        self.assertTrue(fast[-1].startswith("atempo="))
+        self.assertTrue(slow[-1].startswith("atempo="))
+
+    def test_hybrid_render_ducks_original_audio_in_dialogue_window(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            video_output = root / "video.mp4"
+            audio_output = root / "audio.wav"
+            tts = root / "tts.wav"
+            tts.write_bytes(b"tts")
+            calls = []
+
+            def fake_run(cmd, **_kwargs):
+                calls.append(cmd)
+                Path(cmd[-1]).write_bytes(b"rendered")
+                return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+            timing = [{
+                "source_start": 2.0,
+                "source_end": 4.0,
+                "audio_duration": 3.0,
+                "audio_start": 2.0,
+                "audio_end": 5.0,
+                "audio_file": str(tts),
+            }]
+            with mock.patch.object(core, "probe_duration", return_value=8.0), mock.patch.object(
+                core.subprocess, "run", side_effect=fake_run
+            ):
+                core.render_full_movie_sync(
+                    "ffmpeg", "ffprobe", root / "source.mp4", timing,
+                    video_output, audio_output, preserve_bgm_sfx=True,
+                    original_audio_duck_percent=18,
+                )
+
+            render_cmd = calls[0]
+            graph = render_cmd[render_cmd.index("-filter_complex") + 1]
+            self.assertIn("volume=0.180", graph)
+            self.assertIn("atempo=0.66666667", graph)
+            self.assertNotIn("anullsrc", graph)
+            self.assertTrue(video_output.is_file())
+            self.assertTrue(audio_output.is_file())
+
+    def test_hybrid_render_can_keep_previous_mute_behavior(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            video_output = root / "video.mp4"
+            audio_output = root / "audio.wav"
+            tts = root / "tts.wav"
+            tts.write_bytes(b"tts")
+
+            def fake_run(cmd, **_kwargs):
+                Path(cmd[-1]).write_bytes(b"rendered")
+                return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+            timing = [{
+                "source_start": 0.0,
+                "source_end": 2.0,
+                "audio_duration": 2.0,
+                "audio_start": 0.0,
+                "audio_end": 2.0,
+                "audio_file": str(tts),
+            }]
+            with mock.patch.object(core, "probe_duration", return_value=2.0), mock.patch.object(
+                core.subprocess, "run", side_effect=fake_run
+            ) as run:
+                core.render_full_movie_sync(
+                    "ffmpeg", "ffprobe", root / "source.mp4", timing,
+                    video_output, audio_output, preserve_bgm_sfx=False,
+                )
+
+            graph = run.call_args_list[0].args[0][run.call_args_list[0].args[0].index("-filter_complex") + 1]
+            self.assertIn("anullsrc", graph)
+            self.assertNotIn("volume=0.180", graph)
+
+
+if __name__ == "__main__":
+    unittest.main()

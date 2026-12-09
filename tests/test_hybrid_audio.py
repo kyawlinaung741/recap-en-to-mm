@@ -98,6 +98,39 @@ class HybridAudioTests(unittest.TestCase):
             self.assertIn("anullsrc", graph)
             self.assertNotIn("volume=0.180", graph)
 
+    def test_old_ffmpeg_filter_script_error_uses_per_part_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            video_output = root / "video.mp4"
+            audio_output = root / "audio.wav"
+            tts = root / "tts.wav"
+            tts.write_bytes(b"tts")
+            calls = []
+
+            def fake_run(cmd, **_kwargs):
+                calls.append(cmd)
+                if "-filter_complex_script" not in cmd:
+                    Path(cmd[-1]).write_bytes(b"stub")
+                    return SimpleNamespace(returncode=0, stderr="", stdout="")
+                return SimpleNamespace(
+                    returncode=1,
+                    stderr="Unrecognized option 'filter_complex_script'",
+                    stdout="",
+                )
+
+            timing = [{"source_start": 0.0, "source_end": 1.0,
+                       "audio_duration": 1.0, "audio_file": str(tts)}]
+            with mock.patch.object(core, "probe_duration", return_value=1.0), mock.patch.object(
+                core.subprocess, "run", side_effect=fake_run
+            ), mock.patch.object(core, "_render_hybrid_parts_fallback") as fallback:
+                core.render_full_movie_sync(
+                    "ffmpeg", "ffprobe", root / "source.mp4", timing,
+                    video_output, audio_output,
+                )
+            fallback.assert_called_once()
+            unsupported = next(cmd for cmd in calls if "-filter_complex_script" in cmd)
+            self.assertIn("-filter_complex_script", unsupported)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1045,6 +1045,81 @@ def _build_hybrid_tts_timeline(ffmpeg: str, timing: list[dict[str, Any]], output
     return output
 
 
+def _render_hybrid_parts_fallback(ffmpeg: str, ffprobe: str, source: Path,
+                                  timing: list[dict[str, Any]], video_output: Path,
+                                  audio_output: Path, encoder: str, quality: str,
+                                  preserve_bgm_sfx: bool,
+                                  original_audio_duck_percent: int) -> None:
+    """Render hybrid pieces one command at a time for old FFmpeg builds."""
+    work = video_output.parent / "hybrid_parts_fallback"
+    video_dir, audio_dir = work / "video", work / "audio"
+    video_dir.mkdir(parents=True, exist_ok=True)
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    source_duration = probe_duration(ffprobe, source)
+    cursor = 0.0
+    pieces: list[tuple[float, float, float, bool, int]] = []
+    for index, item in enumerate(timing):
+        start = max(cursor, float(item.get("source_start", item.get("video_start", 0.0))))
+        end = min(source_duration, float(item.get("source_end", item.get("video_end", start))))
+        if start > cursor + 0.01:
+            pieces.append((cursor, start, start - cursor, False, index))
+        target = max(0.08, float(item["audio_duration"]))
+        pieces.append((start, end, target, True, index))
+        cursor = end
+    if cursor < source_duration - 0.01:
+        pieces.append((cursor, source_duration, source_duration - cursor, False, len(pieces)))
+    video_parts: list[Path] = []
+    audio_parts: list[Path] = []
+    duck = max(0.0, min(1.0, int(original_audio_duck_percent) / 100.0))
+    for part_no, (start, end, target, is_dialogue, source_index) in enumerate(pieces):
+        vout = video_dir / f"part_{part_no:06d}.mp4"
+        aout = audio_dir / f"part_{part_no:06d}.wav"
+        factor = target / max(0.01, end - start)
+        video_filter = (f"trim=start={start:.6f}:end={end:.6f},setpts={factor:.9f}*(PTS-STARTPTS),"
+                        f"trim=duration={target:.6f},setpts=PTS-STARTPTS" if is_dialogue else
+                        f"trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS")
+        vcmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
+                "-vf", video_filter, "-an", *_encoder_args(encoder, quality),
+                "-fps_mode", "cfr", "-r", "30", str(vout)]
+        vr = subprocess.run(vcmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if vr.returncode != 0 or not vout.is_file():
+            raise RuntimeError(f"Hybrid fallback video part failed:\n{vr.stderr[-3000:]}")
+        if is_dialogue and preserve_bgm_sfx:
+            af = [f"atrim=start={start:.6f}:end={end:.6f}", "asetpts=PTS-STARTPTS",
+                  *_atempo_filters_for_duration(end - start, target),
+                  f"atrim=duration={target:.6f}", f"volume={duck:.3f}",
+                  "aresample=48000", "asetpts=PTS-STARTPTS"]
+            acmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
+                    "-af", ",".join(af), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(aout)]
+        elif is_dialogue:
+            acmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                    "-i", f"anullsrc=r=48000:cl=stereo", "-t", f"{target:.6f}",
+                    "-c:a", "pcm_s16le", str(aout)]
+        else:
+            acmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
+                    "-af", f"atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS",
+                    "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(aout)]
+        ar = subprocess.run(acmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if ar.returncode != 0 or not aout.is_file():
+            raise RuntimeError(f"Hybrid fallback audio part failed:\n{ar.stderr[-3000:]}")
+        video_parts.append(vout)
+        audio_parts.append(aout)
+    concat_video_parts(ffmpeg, video_parts, video_output, work)
+    base_audio = work / "base_audio.wav"
+    tts_timeline = work / "tts_timeline.wav"
+    mixed_audio = work / "mixed_audio.wav"
+    concat_audio(ffmpeg, audio_parts, base_audio, work)
+    _build_hybrid_tts_timeline(ffmpeg, timing, tts_timeline, work)
+    mix_cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+               "-i", str(base_audio), "-i", str(tts_timeline),
+               "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0[out]",
+               "-map", "[out]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(mixed_audio)]
+    mr = subprocess.run(mix_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if mr.returncode != 0 or not mixed_audio.is_file():
+        raise RuntimeError(f"Hybrid fallback TTS mix failed:\n{mr.stderr[-3000:]}")
+    mixed_audio.replace(audio_output)
+
+
 def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                            timing: list[dict[str, Any]], video_output: Path,
                            audio_output: Path, encoder: str = "libx264",
@@ -1142,6 +1217,14 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(video_output)]
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     filter_script.unlink(missing_ok=True)
+    if result.returncode != 0 and "filter_complex_script" in (result.stderr or "").lower():
+        # Some bundled Windows FFmpeg builds omit this long-standing CLI option.
+        # Fall back to short per-part commands instead of sending a huge graph.
+        _render_hybrid_parts_fallback(
+            ffmpeg, ffprobe, source, timing, video_output, audio_output, encoder, quality,
+            preserve_bgm_sfx, original_audio_duck_percent,
+        )
+        return
     if result.returncode != 0 or not video_output.is_file():
         video_output.unlink(missing_ok=True)
         raise RuntimeError(f"Hybrid Full Movie Sync render failed:\n{result.stderr[-4000:]}")

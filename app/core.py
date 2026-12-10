@@ -928,11 +928,14 @@ def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path, volume_percen
     # Narration gain (100 = unchanged); the limiter keeps a raised voice from clipping.
     volume = [] if int(volume_percent) == 100 else [
         "-af", f"volume={int(volume_percent) / 100.0:.3f},alimiter=limit=0.95:level=disabled"]
+    # Do not use -shortest here: with CFR MP4 packet rounding it can cut the
+    # final video frames early even when the strict pre-mux timeline already
+    # passed. The final stream audit below remains the duration safety gate.
     cmd = [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(video), "-i", str(audio),
         "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", *volume, "-c:a", "aac", "-b:a", "192k",
-        "-shortest", "-movflags", "+faststart", str(output),
+        "-movflags", "+faststart", str(output),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:

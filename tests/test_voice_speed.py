@@ -101,7 +101,7 @@ class VoiceSpeedTests(unittest.TestCase):
                 duration = core.fit_audio_to_window("ffmpeg", "ffprobe", source, output, 3.0)
 
             self.assertEqual(duration, 3.0)
-            self.assertIn("rubberband=tempo=2.00000000:pitch=1:formant=preserved", calls[0][calls[0].index("-af") + 1])
+            self.assertIn("atempo=2.00000000", calls[0][calls[0].index("-af") + 1])
             self.assertIn("atrim=duration=3.000000", calls[0][calls[0].index("-af") + 1])
 
     def test_natural_full_movie_tts_is_not_fitted_to_source_window(self):

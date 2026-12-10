@@ -1955,12 +1955,15 @@ class EdgeSmartSync:
             self.log(f"✂️ Short pauses: Edge TTS silence trimmed · voice {tts_total / 60:.1f} → {cursor / 60:.1f} min (~0.25 s between lines; picture never cut for it)")
         if self.full_movie_dub:
             self.log("🔗 Hybrid Full Movie Sync — retiming dialogue windows only; preserving all other scenes...")
+            bgm_value = getattr(self, "bgm_volume_percent", None)
+            bgm_percent = int(100 if bgm_value is None else bgm_value)
+            self.log(f"🎚️ Hybrid BGM volume: {bgm_percent}% on non-dialogue scenes; dialogue windows remain muted")
             render_full_movie_sync(
                 self.ffmpeg, self.ffprobe, source, timing, paths.synced_video_noaudio,
                 paths.voice, encoder=encoder, quality=self.video_quality,
                 original_audio_duck_percent=self.original_audio_duck_percent,
                 tts_volume_percent=int(getattr(self, "voice_volume_percent", 150) or 150),
-                bgm_volume_percent=int(getattr(self, "bgm_volume_percent", 100) or 100),
+                bgm_volume_percent=bgm_percent,
             )
         else:
             self.log("🔗 Timestamp audio parts concat...")

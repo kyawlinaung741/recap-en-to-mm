@@ -38,6 +38,13 @@ class VoiceSpeedTests(unittest.TestCase):
         self.assertNotEqual(normal, slower)
         self.assertNotEqual(faster, slower)
 
+    def test_subtitle_text_matches_effective_tts_text(self):
+        source = "ဇာတ်ကောင် (Character) က A အဆင့် ရရှိသည်။"
+        self.assertEqual(
+            core.narrator_spoken_text(source),
+            "ဇာတ်ကောင် က အေ အဆင့် ရရှိသည်။",
+        )
+
     def _render_graph_for_target(self, target: float) -> str:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

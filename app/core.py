@@ -338,6 +338,11 @@ def normalize_grade_pronunciation(text: str) -> str:
     return grade_pattern.sub(lambda match: _GRADE_PRONUNCIATIONS[match.group(0)], value)
 
 
+def narrator_spoken_text(text: str) -> str:
+    """Return the exact text sent to TTS and shown as the subtitle cue."""
+    return normalize_grade_pronunciation(spoken_text(text))
+
+
 
 def without_english(text: str) -> str:
     """Last try for a line Edge TTS gave no audio for: the English words left out."""
@@ -346,6 +351,7 @@ def without_english(text: str) -> str:
 
 def segment_fingerprint(seg: dict[str, Any], voice: str) -> str:
     payload = {
+        "narrator_subtitle_sync": 1,
         "voice": voice,
         "video_start": seg["video_start"],
         "video_end": seg["video_end"],
@@ -1771,6 +1777,7 @@ class EdgeSmartSync:
             fp = segment_fingerprint(seg, fingerprint_voice)
             with checkpoint_lock:
                 rec = dict(checkpoint["audio"].get(base, {}))
+            spoken_line = str(rec.get("spoken_text") or narrator_spoken_text(seg["narration"]))
             reusable = rec.get("fingerprint") == fp and dst.is_file() and dst.stat().st_size > 1000
             if reusable:
                 duration = probe_wav_duration(self.ffprobe, dst)
@@ -1778,7 +1785,7 @@ class EdgeSmartSync:
             else:
                 self.progress(idx - 1, len(segments), f"{tts_label} {idx}/{len(segments)}")
                 self.log(f"🗣️ [{idx}/{len(segments)}] {base} generate via {tts_label}")
-                speak = normalize_grade_pronunciation(spoken_text(seg["narration"]))
+                speak = spoken_line
                 try:
                     try:
                         produced = engine.generate_channel99_voice(speak, self.voice)
@@ -1788,6 +1795,7 @@ class EdgeSmartSync:
                             raise
                         self.log(f"⚠️ [{idx}/{len(segments)}] no audio — trying again without the English words (Edit Text can rewrite the line)")
                         produced = engine.generate_channel99_voice(plain, self.voice)
+                        spoken_line = plain
                     if not produced or not Path(produced).is_file():
                         raise RuntimeError("TTS output path မရပါ။")
                 except Exception as exc:
@@ -1807,7 +1815,7 @@ class EdgeSmartSync:
                     checkpoint["audio"][base] = {
                         "fingerprint": fp, "file": str(dst), "duration": round(duration, 3),
                         "video_start": seg["video_start"], "video_end": seg["video_end"],
-                        "text": seg["narration"],
+                        "text": seg["narration"], "spoken_text": spoken_line,
                     }
                     atomic_write_json(paths.checkpoint, checkpoint)
                 self.log(f"✅ {base}.wav = {duration:.2f}s")
@@ -1856,7 +1864,10 @@ class EdgeSmartSync:
                 # WAV sample count is the clock; rounding each segment to 3 decimals
                 # can otherwise throw away measurable time across thousands of lines.
                 "audio_start": round(start_time, 6), "audio_end": round(end_time, 6),
-                "audio_duration": float(duration), "text": seg["narration"],
+                # Use the exact effective TTS input so the burned/upload SRT
+                # line and the spoken narration cannot diverge after gloss,
+                # grade-pronunciation, or English-fallback normalization.
+                "audio_duration": float(duration), "text": spoken_line,
                 "audio_file": str(part),
             }
             self.progress(idx, len(segments), f"Audio {idx}/{len(segments)}")

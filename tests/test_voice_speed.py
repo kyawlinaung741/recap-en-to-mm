@@ -104,6 +104,11 @@ class VoiceSpeedTests(unittest.TestCase):
             self.assertIn("rubberband=tempo=2.00000000:pitch=1:formant=preserved", calls[0][calls[0].index("-af") + 1])
             self.assertIn("atrim=duration=3.000000", calls[0][calls[0].index("-af") + 1])
 
+    def test_natural_full_movie_tts_is_not_fitted_to_source_window(self):
+        source = Path("app/core.py").read_text(encoding="utf-8")
+        self.assertIn("Natural TTS mode", source)
+        self.assertNotIn("fit Myanmar voice", source)
+
 
 if __name__ == "__main__":
     unittest.main()

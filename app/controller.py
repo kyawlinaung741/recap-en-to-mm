@@ -167,7 +167,7 @@ class App(tk.Tk):
         self.max_speed = tk.StringVar(value=str(self.cfg.get("max_video_speed", 1.25)))
         self.max_slow = tk.StringVar(value=str(self.cfg.get("max_video_slow", 1.35)))
         self.mirror_video = tk.BooleanVar(value=bool(self.cfg.get("mirror_video", True)))
-        self.voice_volume = tk.IntVar(value=int(self.cfg.get("voice_volume_percent", 100) or 100))
+        self.voice_volume = tk.IntVar(value=int(self.cfg.get("voice_volume_percent", 150) or 150))
         self.short_pauses = tk.BooleanVar(value=bool(self.cfg.get("short_pauses", True)))
         self.full_movie_dub = tk.BooleanVar(value=bool(self.cfg.get("full_movie_dub", True)))
         self.preserve_bgm_sfx = tk.BooleanVar(value=bool(self.cfg.get("preserve_bgm_sfx", True)))
@@ -1254,7 +1254,7 @@ class App(tk.Tk):
         # Engine settings stay fixed/hidden; only user-facing production values persist.
         self.cfg["zoom_factor"] = settings["zoom_factor"]
         self.cfg["mirror_video"] = bool(settings["mirror_video"])
-        self.cfg["voice_volume_percent"] = int(settings.get("voice_volume_percent", 100))
+        self.cfg["voice_volume_percent"] = int(settings.get("voice_volume_percent", 150))
         self.cfg["short_pauses"] = bool(settings.get("short_pauses", True))
         self.cfg["full_movie_dub"] = bool(settings.get("full_movie_dub", True))
         self.cfg["preserve_bgm_sfx"] = bool(settings.get("preserve_bgm_sfx", True))
@@ -1345,7 +1345,7 @@ class App(tk.Tk):
             "smooth_freeze_fallback": bool(self.cfg.get("smooth_freeze_fallback", False)),
             "max_freeze_hold": float(self.cfg.get("max_freeze_hold", 0.75)),
             "mirror_video": bool(self.mirror_video.get()),
-            "voice_volume_percent": int(self.voice_volume.get()),
+            "voice_volume_percent": int(self.voice_volume.get() or 150),
             "short_pauses": bool(self.short_pauses.get()),
             "full_movie_dub": bool(self.full_movie_dub.get()),
             "preserve_bgm_sfx": bool(self.preserve_bgm_sfx.get()),

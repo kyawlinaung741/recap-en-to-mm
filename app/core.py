@@ -1851,18 +1851,9 @@ class EdgeSmartSync:
             if self.full_movie_dub:
                 speech_start = max(0.0, float(seg.get("speech_start", seg["video_start"])))
                 speech_end = max(speech_start + 0.08, float(seg.get("speech_end", seg["video_end"])))
-                # Full Movie Dub keeps the source picture clock authoritative.
-                # Fit each translated line into its original speech window so
-                # a slow TTS line cannot push every later scene forward.
-                window = speech_end - speech_start
-                fitted_dir = paths.tts_parts.parent / "tts_parts_window"
-                fitted_dir.mkdir(parents=True, exist_ok=True)
-                fitted = fitted_dir / f"{base}.wav"
-                if not fitted.is_file():
-                    self.log(f"⏱️ [{idx}/{len(segments)}] fit Myanmar voice {duration:.2f}s → window {window:.2f}s")
-                    fit_audio_to_window(self.ffmpeg, self.ffprobe, part, fitted, window)
-                part = fitted
-                duration = probe_wav_duration(self.ffprobe, part)
+                # Natural TTS mode: keep the generated narrator timing and let
+                # the dialogue picture window expand to match it. This avoids
+                # aggressive speech compression and preserves narrator quality.
                 gap = max(0.0, speech_start - float(producer_state["source_cursor"]))
                 start_time = float(producer_state["cursor"]) + gap
                 end_time = start_time + duration

@@ -53,16 +53,14 @@ class HybridAudioTests(unittest.TestCase):
             ):
                 core.render_full_movie_sync(
                     "ffmpeg", "ffprobe", root / "source.mp4", timing,
-                    video_output, audio_output, preserve_bgm_sfx=True,
+                    video_output, audio_output,
                     original_audio_duck_percent=18,
                 )
 
             graph = calls[2]
-            self.assertIn("volume=0.180", graph)
-            self.assertIn("atempo=0.66666667", graph)
-            self.assertIn("lowpass=f=1800", graph)
-            self.assertIn("afade=t=in:st=0:d=0.04", graph)
-            self.assertNotIn("anullsrc", graph)
+            self.assertIn("anullsrc=r=48000:cl=stereo", graph)
+            self.assertIn("volume=1.000", graph)
+            self.assertIn("alimiter=limit=0.92", graph)
             self.assertTrue(video_output.is_file())
             self.assertTrue(audio_output.is_file())
 
@@ -93,12 +91,11 @@ class HybridAudioTests(unittest.TestCase):
             ) as run:
                 core.render_full_movie_sync(
                     "ffmpeg", "ffprobe", root / "source.mp4", timing,
-                    video_output, audio_output, preserve_bgm_sfx=False,
+                    video_output, audio_output,
                 )
 
             graph = fake_run.graph
             self.assertIn("anullsrc", graph)
-            self.assertNotIn("volume=0.180", graph)
 
     def test_old_ffmpeg_filter_script_error_uses_per_part_fallback(self):
         with tempfile.TemporaryDirectory() as td:

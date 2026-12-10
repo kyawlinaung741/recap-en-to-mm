@@ -65,23 +65,23 @@ class VoiceSpeedTests(unittest.TestCase):
             ):
                 core.render_full_movie_sync(
                     "ffmpeg", "ffprobe", root / "source.mp4", timing,
-                    video_output, audio_output, preserve_bgm_sfx=True,
+                    video_output, audio_output,
                 )
             return calls[2]
 
     def test_faster_voice_retimes_video_and_original_audio_together(self):
         graph = self._render_graph_for_target(1.5)
         self.assertIn("setpts=0.500000000*(PTS-STARTPTS)", graph)
-        self.assertIn("atempo=2.00000000", graph)
+        self.assertNotIn("atempo=2.00000000", graph)
         self.assertIn("trim=start=0.000000:end=2.000000", graph)
-        self.assertIn("volume=0.180", graph)
+        self.assertIn("anullsrc=r=48000:cl=stereo", graph)
 
     def test_slower_voice_retimes_video_and_original_audio_together(self):
         graph = self._render_graph_for_target(4.5)
         self.assertIn("setpts=1.500000000*(PTS-STARTPTS)", graph)
-        self.assertIn("atempo=0.66666667", graph)
+        self.assertNotIn("atempo=0.66666667", graph)
         self.assertIn("trim=start=0.000000:end=2.000000", graph)
-        self.assertIn("volume=0.180", graph)
+        self.assertIn("anullsrc=r=48000:cl=stereo", graph)
 
     def test_full_movie_voice_fit_keeps_original_window_duration(self):
         with tempfile.TemporaryDirectory() as td:

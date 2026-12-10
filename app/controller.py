@@ -167,10 +167,12 @@ class App(tk.Tk):
         self.max_speed = tk.StringVar(value=str(self.cfg.get("max_video_speed", 1.25)))
         self.max_slow = tk.StringVar(value=str(self.cfg.get("max_video_slow", 1.35)))
         self.mirror_video = tk.BooleanVar(value=bool(self.cfg.get("mirror_video", True)))
-        self.voice_volume = tk.IntVar(value=int(self.cfg.get("voice_volume_percent", 150) or 150))
+        saved_voice_volume = int(self.cfg.get("voice_volume_percent", 150) or 150)
+        # 100% was the old default; move that untouched default to the new
+        # narrator-focused 150% gain while preserving deliberate user choices.
+        self.voice_volume = tk.IntVar(value=150 if saved_voice_volume == 100 else saved_voice_volume)
         self.short_pauses = tk.BooleanVar(value=bool(self.cfg.get("short_pauses", True)))
         self.full_movie_dub = tk.BooleanVar(value=bool(self.cfg.get("full_movie_dub", True)))
-        self.preserve_bgm_sfx = tk.BooleanVar(value=bool(self.cfg.get("preserve_bgm_sfx", True)))
         self.zoom_factor = tk.DoubleVar(value=float(self.cfg.get("zoom_factor", 1.05)))
         saved_ratio = str(self.cfg.get("output_ratio") or "16:9")
         self.output_ratio = tk.StringVar(value=saved_ratio if saved_ratio in OUTPUT_RATIOS else "16:9")
@@ -341,9 +343,6 @@ class App(tk.Tk):
         ttk.Checkbutton(source_box, text="Full Movie Dub / Hybrid Sync",
                         variable=self.full_movie_dub).grid(row=3, column=0, columnspan=2, sticky="w", pady=(5, 3))
         hint(3, "ဖွင့်ထားရင် movie scene အားလုံးကို ထိန်းပြီး dialogue အခန်းမှာပဲ video speed/slow လုပ်မယ်")
-        ttk.Checkbutton(source_box, text="Keep BGM / SFX under Myanmar voice",
-                        variable=self.preserve_bgm_sfx).grid(row=4, column=0, columnspan=2, sticky="w", pady=(2, 3))
-        hint(4, "ဖွင့်ထားရင် dialogue အတွင်းက မူရင်း BGM/SFX ကို အသံလျှော့ပြီး ဆက်ထားမယ်")
 
         self.edge_voice_label = ttk.Label(source_box, text="Narrator Voice")
         self.edge_voice_label.grid(row=11, column=0, sticky="w", padx=(0, 8), pady=3)
@@ -1257,7 +1256,6 @@ class App(tk.Tk):
         self.cfg["voice_volume_percent"] = int(settings.get("voice_volume_percent", 150))
         self.cfg["short_pauses"] = bool(settings.get("short_pauses", True))
         self.cfg["full_movie_dub"] = bool(settings.get("full_movie_dub", True))
-        self.cfg["preserve_bgm_sfx"] = bool(settings.get("preserve_bgm_sfx", True))
         self.cfg["output_ratio"] = settings["output_ratio"]
         self.cfg["video_quality"] = settings["video_quality"]
         self.cfg["frame_fill"] = settings["frame_fill"]
@@ -1348,7 +1346,6 @@ class App(tk.Tk):
             "voice_volume_percent": int(self.voice_volume.get() or 150),
             "short_pauses": bool(self.short_pauses.get()),
             "full_movie_dub": bool(self.full_movie_dub.get()),
-            "preserve_bgm_sfx": bool(self.preserve_bgm_sfx.get()),
             "output_ratio": self.output_ratio.get() if self.output_ratio.get() in OUTPUT_RATIOS else "16:9",
             "video_quality": self._quality_code(),
             "frame_fill": self._fill_code() if self._fill_code() in FRAME_FILLS else "blur",
@@ -1613,7 +1610,6 @@ class App(tk.Tk):
             "video_quality": settings.get("video_quality", "1080"),
             "frame_fill": settings.get("frame_fill", "blur"),
             "full_movie_dub": bool(settings.get("full_movie_dub", True)),
-            "preserve_bgm_sfx": bool(settings.get("preserve_bgm_sfx", True)),
             "gemini_env_path": settings.get("gemini_env_path", ""),
             "gemini_direction": settings.get("gemini_direction", ""),
             "stop_file": str(stop_file),

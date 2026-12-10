@@ -1067,8 +1067,8 @@ def _build_hybrid_tts_timeline(ffmpeg: str, timing: list[dict[str, Any]], output
 def _render_hybrid_parts_fallback(ffmpeg: str, ffprobe: str, source: Path,
                                   timing: list[dict[str, Any]], video_output: Path,
                                   audio_output: Path, encoder: str, quality: str,
-                                  preserve_bgm_sfx: bool,
-                                  original_audio_duck_percent: int) -> None:
+                                  original_audio_duck_percent: int,
+                                  tts_volume_percent: int = 100) -> None:
     """Render hybrid pieces one command at a time for old FFmpeg builds."""
     work = video_output.parent / "hybrid_parts_fallback"
     video_dir, audio_dir = work / "video", work / "audio"
@@ -1089,7 +1089,6 @@ def _render_hybrid_parts_fallback(ffmpeg: str, ffprobe: str, source: Path,
         pieces.append((cursor, source_duration, source_duration - cursor, False, len(pieces)))
     video_parts: list[Path] = []
     audio_parts: list[Path] = []
-    duck = max(0.0, min(1.0, int(original_audio_duck_percent) / 100.0))
     for part_no, (start, end, target, is_dialogue, source_index) in enumerate(pieces):
         vout = video_dir / f"part_{part_no:06d}.mp4"
         aout = audio_dir / f"part_{part_no:06d}.wav"
@@ -1103,18 +1102,7 @@ def _render_hybrid_parts_fallback(ffmpeg: str, ffprobe: str, source: Path,
         vr = subprocess.run(vcmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if vr.returncode != 0 or not vout.is_file():
             raise RuntimeError(f"Hybrid fallback video part failed:\n{vr.stderr[-3000:]}")
-        if is_dialogue and preserve_bgm_sfx:
-            fade_out_start = max(0.04, target - 0.04)
-            af = [f"atrim=start={start:.6f}:end={end:.6f}", "asetpts=PTS-STARTPTS",
-                  *_atempo_filters_for_duration(end - start, target),
-                  f"atrim=duration={target:.6f}", f"volume={duck:.3f}",
-                  "lowpass=f=1800",
-                  "afade=t=in:st=0:d=0.04",
-                  f"afade=t=out:st={fade_out_start:.6f}:d=0.04",
-                  "aresample=48000", "asetpts=PTS-STARTPTS"]
-            acmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
-                    "-af", ",".join(af), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(aout)]
-        elif is_dialogue:
+        if is_dialogue:
             acmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
                     "-i", f"anullsrc=r=48000:cl=stereo", "-t", f"{target:.6f}",
                     "-c:a", "pcm_s16le", str(aout)]
@@ -1135,7 +1123,10 @@ def _render_hybrid_parts_fallback(ffmpeg: str, ffprobe: str, source: Path,
     _build_hybrid_tts_timeline(ffmpeg, timing, tts_timeline, work)
     mix_cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                "-i", str(base_audio), "-i", str(tts_timeline),
-               "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0[out]",
+               "-filter_complex",
+               f"[1:a]volume={max(0.1, int(tts_volume_percent) / 100.0):.3f},"
+               "alimiter=limit=0.92:level=disabled[tts];"
+               "[0:a][tts]amix=inputs=2:duration=first:dropout_transition=0[out]",
                "-map", "[out]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(mixed_audio)]
     mr = subprocess.run(mix_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if mr.returncode != 0 or not mixed_audio.is_file():
@@ -1157,14 +1148,14 @@ def _render_hybrid_parts_fallback(ffmpeg: str, ffprobe: str, source: Path,
 def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                            timing: list[dict[str, Any]], video_output: Path,
                            audio_output: Path, encoder: str = "libx264",
-                           quality: str = "1080", preserve_bgm_sfx: bool = True,
-                           original_audio_duck_percent: int = 18) -> None:
+                           quality: str = "1080", original_audio_duck_percent: int = 18,
+                           tts_volume_percent: int = 100) -> None:
     """Retime only speech windows and preserve every non-speech scene.
 
     Each dialogue window is stretched/compressed to the generated Myanmar TTS
-    duration. Gaps are copied through the same concat timeline unchanged. The
-    original audio is ducked during retimed dialogue windows, while music/SFX
-    remain audible; delayed TTS is mixed over that timeline.
+    duration. Gaps are copied through the same concat timeline unchanged.
+    Original movie audio is muted during dialogue windows; delayed TTS is mixed
+    over that timeline.
     """
     if not timing:
         raise ValueError("Hybrid Full Movie Sync requires translated segments")
@@ -1198,34 +1189,10 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
             f"[0:v]trim=start={start:.6f}:end={end:.6f},setpts={factor:.9f}*(PTS-STARTPTS),"
             f"trim=duration={target:.6f},setpts=PTS-STARTPTS[v{part_index}]"
         )
-        # Keep BGM/SFX inside retimed dialogue windows, but lower the original
-        # mixed track so Myanmar TTS remains intelligible. When disabled, retain
-        # the previous hard-mute behavior for users who need a clean voice track.
-        source_window = end - start
-        duck = max(0.0, min(1.0, int(original_audio_duck_percent) / 100.0))
-        if preserve_bgm_sfx:
-            fade_out_start = max(0.04, target - 0.04)
-            audio_filters = [
-                f"[0:a]atrim=start={start:.6f}:end={end:.6f}",
-                "asetpts=PTS-STARTPTS",
-                *_atempo_filters_for_duration(source_window, target),
-                f"atrim=duration={target:.6f}",
-                f"volume={duck:.3f}",
-                # The retimed original track can produce a pitched, metallic
-                # speech residue under fast/slow dialogue windows. Keep the
-                # low-frequency BGM/SFX bed, suppress vocal intelligibility,
-                # and fade the window edges to avoid clicks.
-                "lowpass=f=1800",
-                "afade=t=in:st=0:d=0.04",
-                f"afade=t=out:st={fade_out_start:.6f}:d=0.04",
-                "aresample=48000",
-                "asetpts=PTS-STARTPTS",
-            ]
-            audio_parts.append(f"{','.join(audio_filters)}[a{part_index}]")
-        else:
-            audio_parts.append(
-                f"anullsrc=r=48000:cl=stereo,atrim=duration={target:.6f},asetpts=PTS-STARTPTS[a{part_index}]"
-            )
+        # Never retime or mix original audio under the narrator.
+        audio_parts.append(
+            f"anullsrc=r=48000:cl=stereo,atrim=duration={target:.6f},asetpts=PTS-STARTPTS[a{part_index}]"
+        )
         timeline.append({**item, "audio_start": cursor_output, "audio_end": cursor_output + target,
                         "source_start": start, "source_end": end})
         cursor_output += target
@@ -1248,7 +1215,8 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
     _build_hybrid_tts_timeline(ffmpeg, timeline, tts_timeline, work_dir)
     inputs += ["-i", str(tts_timeline)]
     graph.append("[base]aresample=48000[base48000];"
-                 "[1:a]aresample=48000[tts48000];"
+                 f"[1:a]volume={max(0.1, int(tts_volume_percent) / 100.0):.3f},"
+                 "alimiter=limit=0.92:level=disabled,aresample=48000[tts48000];"
                  "[base48000][tts48000]amix=inputs=2:duration=first:"
                  "dropout_transition=0[outa]")
     filter_script = work_dir / "hybrid_filter_complex.txt"
@@ -1264,7 +1232,7 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
         # Fall back to short per-part commands instead of sending a huge graph.
         _render_hybrid_parts_fallback(
             ffmpeg, ffprobe, source, timing, video_output, audio_output, encoder, quality,
-            preserve_bgm_sfx, original_audio_duck_percent,
+            original_audio_duck_percent, tts_volume_percent,
         )
         return
     if result.returncode != 0 or not video_output.is_file():
@@ -1650,7 +1618,6 @@ class EdgeSmartSync:
         frame_fill: str = "blur",
         video_quality: str = "1080",
         full_movie_dub: bool = False,
-        preserve_bgm_sfx: bool = True,
         original_audio_duck_percent: int = 18,
         overlays: dict[str, Any] | None = None,
         log: LogFn = _noop,
@@ -1675,7 +1642,6 @@ class EdgeSmartSync:
         self.frame_fill = frame_fill if frame_fill in FRAME_FILLS else "blur"
         self.video_quality = globals()["video_quality"](video_quality)
         self.full_movie_dub = bool(full_movie_dub)
-        self.preserve_bgm_sfx = bool(preserve_bgm_sfx)
         self.original_audio_duck_percent = max(0, min(int(original_audio_duck_percent), 100))
         self.smooth_freeze_fallback = bool(smooth_freeze_fallback)
         self.max_freeze_hold = max(0.15, min(float(max_freeze_hold), 1.50))
@@ -1748,8 +1714,7 @@ class EdgeSmartSync:
                  + (" · one narrator for the whole video" if provider == "gemini" else ""))
         if self.full_movie_dub:
             self.log("🎞️ Full Movie Dub: original picture timeline preserved; Myanmar dialogue is placed at source timestamps")
-            self.log("🎚️ Original BGM/SFX: ducked under Myanmar voice" if self.preserve_bgm_sfx else
-                     "🔇 Original dialogue windows: muted; BGM/SFX ducking OFF")
+            self.log("🔇 Original audio is muted during dialogue windows; Myanmar narrator only")
         else:
             self.log(f"🎞️ Smart Sync: Exact Recap timing — distributed freeze fallback={'ON' if self.smooth_freeze_fallback else 'OFF'}")
         try:
@@ -1977,8 +1942,8 @@ class EdgeSmartSync:
             render_full_movie_sync(
                 self.ffmpeg, self.ffprobe, source, timing, paths.synced_video_noaudio,
                 paths.voice, encoder=encoder, quality=self.video_quality,
-                preserve_bgm_sfx=self.preserve_bgm_sfx,
                 original_audio_duck_percent=self.original_audio_duck_percent,
+                tts_volume_percent=int(getattr(self, "voice_volume_percent", 150) or 150),
             )
         else:
             self.log("🔗 Timestamp audio parts concat...")
@@ -2045,9 +2010,16 @@ class EdgeSmartSync:
         )
         self.log(f"🎧 {tts_label} audio mux...")
         volume_percent = int(getattr(self, "voice_volume_percent", 100) or 100)
-        if volume_percent != 100:
-            self.log(f"🔊 Voice volume {volume_percent}% applied at final mux (limiter on)")
-        mux_audio(self.ffmpeg, video_for_mux, paths.voice, paths.final, volume_percent)
+        if self.full_movie_dub:
+            # Hybrid render already applies the requested gain to the isolated
+            # TTS stream. Do not amplify the completed mix again: global gain
+            # can cause clipping in the completed narrator mix.
+            self.log(f"🔊 Narrator volume {volume_percent}% applied to TTS stream (mix limiter on)")
+            mux_audio(self.ffmpeg, video_for_mux, paths.voice, paths.final, 100)
+        else:
+            if volume_percent != 100:
+                self.log(f"🔊 Voice volume {volume_percent}% applied at final mux (limiter on)")
+            mux_audio(self.ffmpeg, video_for_mux, paths.voice, paths.final, volume_percent)
         try:
             stream_durations = probe_stream_durations(self.ffprobe, paths.final)
             final_diff = assert_duration_sync(

@@ -1049,7 +1049,8 @@ def _render_hybrid_parts_fallback(ffmpeg: str, ffprobe: str, source: Path,
                                   timing: list[dict[str, Any]], video_output: Path,
                                   audio_output: Path, encoder: str, quality: str,
                                   original_audio_duck_percent: int,
-                                  tts_volume_percent: int = 100) -> None:
+                                  tts_volume_percent: int = 100,
+                                  bgm_volume_percent: int = 100) -> None:
     """Render hybrid pieces one command at a time for old FFmpeg builds."""
     work = video_output.parent / "hybrid_parts_fallback"
     video_dir, audio_dir = work / "video", work / "audio"
@@ -1089,7 +1090,7 @@ def _render_hybrid_parts_fallback(ffmpeg: str, ffprobe: str, source: Path,
                     "-c:a", "pcm_s16le", str(aout)]
         else:
             acmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
-                    "-af", f"atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS",
+                    "-af", f"atrim=start={start:.6f}:end={end:.6f},volume={max(0.0, int(bgm_volume_percent) / 100.0):.3f},asetpts=PTS-STARTPTS",
                     "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(aout)]
         ar = subprocess.run(acmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if ar.returncode != 0 or not aout.is_file():
@@ -1130,7 +1131,8 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                            timing: list[dict[str, Any]], video_output: Path,
                            audio_output: Path, encoder: str = "libx264",
                            quality: str = "1080", original_audio_duck_percent: int = 18,
-                           tts_volume_percent: int = 100) -> None:
+                           tts_volume_percent: int = 100,
+                           bgm_volume_percent: int = 100) -> None:
     """Retime only speech windows and preserve every non-speech scene.
 
     Each dialogue window is stretched/compressed to the generated Myanmar TTS
@@ -1161,7 +1163,7 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
         if start > cursor_source + 0.01:
             gap = start - cursor_source
             video_parts.append(f"[0:v]trim=start={cursor_source:.6f}:end={start:.6f},setpts=PTS-STARTPTS[v{part_index}]")
-            audio_parts.append(f"[0:a]atrim=start={cursor_source:.6f}:end={start:.6f},asetpts=PTS-STARTPTS[a{part_index}]")
+            audio_parts.append(f"[0:a]atrim=start={cursor_source:.6f}:end={start:.6f},volume={max(0.0, int(bgm_volume_percent) / 100.0):.3f},asetpts=PTS-STARTPTS[a{part_index}]")
             part_index += 1
             cursor_output += gap
         target = max(0.08, float(item["audio_duration"]))
@@ -1181,7 +1183,7 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
         part_index += 1
     if cursor_source < source_duration - 0.01:
         video_parts.append(f"[0:v]trim=start={cursor_source:.6f}:end={source_duration:.6f},setpts=PTS-STARTPTS[v{part_index}]")
-        audio_parts.append(f"[0:a]atrim=start={cursor_source:.6f}:end={source_duration:.6f},asetpts=PTS-STARTPTS[a{part_index}]")
+        audio_parts.append(f"[0:a]atrim=start={cursor_source:.6f}:end={source_duration:.6f},volume={max(0.0, int(bgm_volume_percent) / 100.0):.3f},asetpts=PTS-STARTPTS[a{part_index}]")
         part_index += 1
     if not timeline or not video_parts:
         raise RuntimeError("No valid speech windows found for Hybrid Full Movie Sync")
@@ -1213,7 +1215,7 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
         # Fall back to short per-part commands instead of sending a huge graph.
         _render_hybrid_parts_fallback(
             ffmpeg, ffprobe, source, timing, video_output, audio_output, encoder, quality,
-            original_audio_duck_percent, tts_volume_percent,
+            original_audio_duck_percent, tts_volume_percent, bgm_volume_percent,
         )
         return
     if result.returncode != 0 or not video_output.is_file():
@@ -1925,6 +1927,7 @@ class EdgeSmartSync:
                 paths.voice, encoder=encoder, quality=self.video_quality,
                 original_audio_duck_percent=self.original_audio_duck_percent,
                 tts_volume_percent=int(getattr(self, "voice_volume_percent", 150) or 150),
+                bgm_volume_percent=int(getattr(self, "bgm_volume_percent", 100) or 100),
             )
         else:
             self.log("🔗 Timestamp audio parts concat...")

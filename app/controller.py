@@ -171,6 +171,7 @@ class App(tk.Tk):
         # 100% was the old default; move that untouched default to the new
         # narrator-focused 150% gain while preserving deliberate user choices.
         self.voice_volume = tk.IntVar(value=150 if saved_voice_volume == 100 else saved_voice_volume)
+        self.bgm_volume = tk.IntVar(value=int(self.cfg.get("bgm_volume_percent", 100) or 100))
         self.short_pauses = tk.BooleanVar(value=bool(self.cfg.get("short_pauses", True)))
         self.full_movie_dub = tk.BooleanVar(value=bool(self.cfg.get("full_movie_dub", True)))
         self.zoom_factor = tk.DoubleVar(value=float(self.cfg.get("zoom_factor", 1.05)))
@@ -456,10 +457,20 @@ class App(tk.Tk):
         self.voice_volume_label = ttk.Label(volume_frame, text="", width=13, anchor="e")
         self.voice_volume_label.grid(row=0, column=2, padx=(8, 0))
         self._voice_volume_changed(self.voice_volume.get())
+        self._bgm_volume_scale_var = tk.DoubleVar(value=float(self.bgm_volume.get()))
+        bgm_frame = ttk.Frame(self.zoom_slider.master)
+        bgm_frame.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        bgm_frame.columnconfigure(1, weight=1)
+        ttk.Label(bgm_frame, text="BGM vol", width=9).grid(row=0, column=0, sticky="w")
+        ttk.Scale(bgm_frame, from_=0, to=200, orient="horizontal", variable=self._bgm_volume_scale_var,
+                  command=self._bgm_volume_changed).grid(row=0, column=1, sticky="ew")
+        self.bgm_volume_label = ttk.Label(bgm_frame, text="", width=13, anchor="e")
+        self.bgm_volume_label.grid(row=0, column=2, padx=(8, 0))
+        self._bgm_volume_changed(self.bgm_volume.get())
         ttk.Checkbutton(self.zoom_slider.master, text="Short pauses (~0.25 s between lines)",
-                        variable=self.short_pauses).grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+                        variable=self.short_pauses).grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
         frame_row = ttk.Frame(self.zoom_slider.master)
-        frame_row.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        frame_row.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(8, 0))
         frame_row.columnconfigure(3, weight=1)
         ttk.Label(frame_row, text="Ratio", width=9).grid(row=0, column=0, sticky="w")
         ratio_combo = ttk.Combobox(frame_row, textvariable=self.output_ratio, values=OUTPUT_RATIOS, state="readonly", width=9)
@@ -627,6 +638,11 @@ class App(tk.Tk):
         percent = int(round(float(value) / 5.0) * 5)  # 5% steps
         self.voice_volume.set(percent)
         self.voice_volume_label.configure(text=f"{percent}% ({20 * math.log10(percent / 100.0):+.1f}dB)")
+
+    def _bgm_volume_changed(self, value) -> None:
+        percent = int(round(float(value) / 5.0) * 5)
+        self.bgm_volume.set(percent)
+        self.bgm_volume_label.configure(text=f"{percent}%")
 
     def _mirror_changed(self) -> None:
         # Persist right away so the choice survives a restart even before START.
@@ -1254,6 +1270,7 @@ class App(tk.Tk):
         self.cfg["zoom_factor"] = settings["zoom_factor"]
         self.cfg["mirror_video"] = bool(settings["mirror_video"])
         self.cfg["voice_volume_percent"] = int(settings.get("voice_volume_percent", 150))
+        self.cfg["bgm_volume_percent"] = int(settings.get("bgm_volume_percent", 100))
         self.cfg["short_pauses"] = bool(settings.get("short_pauses", True))
         self.cfg["full_movie_dub"] = bool(settings.get("full_movie_dub", True))
         self.cfg["output_ratio"] = settings["output_ratio"]
@@ -1344,6 +1361,7 @@ class App(tk.Tk):
             "max_freeze_hold": float(self.cfg.get("max_freeze_hold", 0.75)),
             "mirror_video": bool(self.mirror_video.get()),
             "voice_volume_percent": int(self.voice_volume.get() or 150),
+            "bgm_volume_percent": int(self.bgm_volume.get() or 100),
             "short_pauses": bool(self.short_pauses.get()),
             "full_movie_dub": bool(self.full_movie_dub.get()),
             "output_ratio": self.output_ratio.get() if self.output_ratio.get() in OUTPUT_RATIOS else "16:9",
@@ -1605,6 +1623,7 @@ class App(tk.Tk):
             "render_final_video": settings["render_final_video"],
             "overlays": settings["overlays"],
             "voice_volume_percent": settings["voice_volume_percent"],
+            "bgm_volume_percent": settings["bgm_volume_percent"],
             "short_pauses": bool(settings.get("short_pauses", True)),
             "output_ratio": settings.get("output_ratio", "16:9"),
             "video_quality": settings.get("video_quality", "1080"),

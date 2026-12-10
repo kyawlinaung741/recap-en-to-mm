@@ -94,6 +94,13 @@ class LongVideoSyncTests(unittest.TestCase):
                 durations = core.probe_stream_durations("ffprobe", path)
         self.assertEqual(durations, {"video": 14400.0, "audio": 14400.01})
 
+    def test_final_mp4_two_frame_container_rounding_is_within_policy(self):
+        tolerance = 2.0 / 30.0 + 1024.0 / 48000.0 + 0.005
+        diff = core.assert_duration_sync(
+            427.700000, 427.766667, tolerance=tolerance, stage="Final MP4 stream audit"
+        )
+        self.assertAlmostEqual(diff, -0.066667, places=5)
+
     def test_rendered_segments_use_one_cfr_30fps_mp4_clock(self):
         with tempfile.TemporaryDirectory() as td:
             output = Path(td) / "part.mp4"

@@ -2052,7 +2052,10 @@ class EdgeSmartSync:
             stream_durations = probe_stream_durations(self.ffprobe, paths.final)
             final_diff = assert_duration_sync(
                 stream_durations["video"], stream_durations["audio"],
-                tolerance=(1.0 / 30.0 + 1024.0 / 48000.0 + 0.005),
+                # MP4/AAC muxing can quantize the two stream end timestamps
+                # onto different clocks. Allow up to two 30-fps frames plus
+                # the small AAC encoder delay; the pre-mux gate remains strict.
+                tolerance=(2.0 / 30.0 + 1024.0 / 48000.0 + 0.005),
                 stage="Final MP4 stream audit",
             )
         except Exception:

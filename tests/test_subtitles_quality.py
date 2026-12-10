@@ -82,7 +82,7 @@ class UploadSrtTests(unittest.TestCase):
             self.assertEqual(srt, Path(tmp) / "SRT_for_upload" / "Movie_Myanmar.srt")
             self.assertFalse((Path(tmp) / "Movie_Myanmar.srt").exists())
             text = srt.read_text(encoding="utf-8")
-            self.assertIn("00:00:00,500 --> 00:00:02,000\nဇွန်ဘီ တွေ လာနေပြီ။", text)   # gloss not shown
+            self.assertIn("00:00:00,500 --> 00:00:02,000\nဇွန်ဘီ (Zombie) တွေ လာနေပြီ။", text)   # gloss is preserved
             self.assertIn("2\n00:00:03,000 --> 00:00:04,250\nပြေးကြ။", text)            # empty cue dropped
             burned = Path(tmp) / "cards.srt"
             burned.write_text("1\n00:00:00,000 --> 00:00:01,000\ncard\n", encoding="utf-8")

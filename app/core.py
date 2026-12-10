@@ -307,18 +307,12 @@ def segment_basename(seg: dict[str, Any]) -> str:
     return f"S{int(seg['segment_id']):04d}_{_stamp(float(seg['video_start']))}__{_stamp(float(seg['video_end']))}"
 
 
-# English glosses in brackets ("ဂူ (Gu)") are not read by the Burmese voice (2026-10-12).
-_GLOSS_RE = re.compile(r"\s*\((?=[^)]*[A-Za-z])[^)]*\)")
 _LATIN_RUN_RE = re.compile(r"[A-Za-z][A-Za-z'\u2019\-]*")
 
 
 def spoken_text(text: str) -> str:
-    """The narration as the voice should say it: Latin-letter glosses in ( ) dropped."""
-    value = str(text or "")
-    bare = _GLOSS_RE.sub("", value)
-    if bare != value and any(ch.isalpha() for ch in bare):
-        return re.sub(r"\s+", " ", bare).strip()
-    return value
+    """The narration as the voice should say it, including parenthesized glosses."""
+    return re.sub(r"\s+", " ", str(text or "")).strip()
 
 _GRADE_PRONUNCIATIONS = {
     "SS": "အက်စ်အက်စ်",

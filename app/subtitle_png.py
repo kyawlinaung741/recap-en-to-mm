@@ -69,8 +69,8 @@ def geometry(s: dict, frame: tuple[int, int]) -> tuple[int, int, int, int]:
 
 
 def _clean(text: str) -> str:
-    text = re.sub(r"\s*\([A-Za-z0-9 ,.'\-]+\)", "", str(text))
-    return re.sub(r"\s+", " ", text).strip()
+    # Keep parenthesized glosses: they are part of the exact line sent to TTS.
+    return re.sub(r"\s+", " ", str(text)).strip()
 
 
 def _fmt(seconds: float) -> str:

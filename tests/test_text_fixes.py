@@ -81,8 +81,8 @@ class BurmeseOnlyTests(unittest.TestCase):
 
 
 class VoiceTests(unittest.TestCase):
-    def test_glosses_are_not_spoken_and_english_can_be_left_out(self):
-        self.assertEqual(core.spoken_text("ဂူ (Gu) က ပြန်လာတယ်။"), "ဂူ က ပြန်လာတယ်။")
+    def test_glosses_are_spoken_and_english_can_still_be_left_out_on_fallback(self):
+        self.assertEqual(core.spoken_text("ဂူ (Gu) က ပြန်လာတယ်။"), "ဂူ (Gu) က ပြန်လာတယ်။")
         self.assertEqual(core.spoken_text("ရတနာ (၁၀၀) ခု"), "ရတနာ (၁၀၀) ခု")
         self.assertEqual(core.without_english("ကျွန်တော်တို့ Sect က အင်အားကြီးတယ်"), "ကျွန်တော်တို့ က အင်အားကြီးတယ်")
 

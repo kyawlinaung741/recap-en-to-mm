@@ -42,7 +42,7 @@ class VoiceSpeedTests(unittest.TestCase):
         source = "ဇာတ်ကောင် (Character) က A အဆင့် ရရှိသည်။"
         self.assertEqual(
             core.narrator_spoken_text(source),
-            "ဇာတ်ကောင် က အေ အဆင့် ရရှိသည်။",
+            "ဇာတ်ကောင် (Character) က အေ အဆင့် ရရှိသည်။",
         )
 
     def _render_graph_for_target(self, target: float) -> str:

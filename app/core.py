@@ -965,6 +965,29 @@ def fit_audio_to_window(ffmpeg: str, ffprobe: str, source: Path, output: Path,
     return probe_wav_duration(ffprobe, output)
 
 
+def fit_narrator_to_source_window(ffmpeg: str, ffprobe: str, source: Path,
+                                  output: Path, target_duration: float) -> float:
+    """Fit narrator speech to the original dialogue clock while preserving pitch."""
+    target = max(0.08, float(target_duration))
+    current = probe_wav_duration(ffprobe, source)
+    if current <= 0.05:
+        raise RuntimeError(f"Narrator audio duration invalid: {source}")
+    tempo = current / target
+    filters = [
+        f"rubberband=tempo={tempo:.8f}:pitch=1:formant=preserved",
+        f"atrim=duration={target:.6f}", "apad",
+        f"atrim=duration={target:.6f}", "asetpts=PTS-STARTPTS",
+    ]
+    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
+           "-af", ",".join(filters), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output)]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode == 0 and output.is_file():
+        return probe_wav_duration(ffprobe, output)
+    output.unlink(missing_ok=True)
+    # Keep compatibility with FFmpeg builds without rubberband.
+    return fit_audio_to_window(ffmpeg, ffprobe, source, output, target)
+
+
 def mix_full_movie_dub(ffmpeg: str, ffprobe: str, source_video: Path,
                        timing: list[dict[str, Any]], output: Path,
                        volume_percent: int = 100) -> None:
@@ -1799,9 +1822,18 @@ class EdgeSmartSync:
             if self.full_movie_dub:
                 speech_start = max(0.0, float(seg.get("speech_start", seg["video_start"])))
                 speech_end = max(speech_start + 0.08, float(seg.get("speech_end", seg["video_end"])))
-                # Natural TTS mode: keep the generated narrator timing and let
-                # the dialogue picture window expand to match it. This avoids
-                # aggressive speech compression and preserves narrator quality.
+                # Keep the movie clock authoritative. Fit only the Myanmar
+                # narrator into the original speech window; the picture and
+                # every non-dialogue scene therefore retain their normal flow.
+                window = speech_end - speech_start
+                fitted_dir = paths.tts_parts.parent / "tts_parts_source_window"
+                fitted_dir.mkdir(parents=True, exist_ok=True)
+                fitted = fitted_dir / f"{base}.wav"
+                if not fitted.is_file():
+                    self.log(f"⏱️ [{idx}/{len(segments)}] fit narrator {duration:.2f}s → source window {window:.2f}s")
+                    fit_narrator_to_source_window(self.ffmpeg, self.ffprobe, part, fitted, window)
+                part = fitted
+                duration = probe_wav_duration(self.ffprobe, part)
                 gap = max(0.0, speech_start - float(producer_state["source_cursor"]))
                 start_time = float(producer_state["cursor"]) + gap
                 end_time = start_time + duration

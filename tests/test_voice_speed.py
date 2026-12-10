@@ -104,10 +104,42 @@ class VoiceSpeedTests(unittest.TestCase):
             self.assertIn("atempo=2.00000000", calls[0][calls[0].index("-af") + 1])
             self.assertIn("atrim=duration=3.000000", calls[0][calls[0].index("-af") + 1])
 
-    def test_natural_full_movie_tts_is_not_fitted_to_source_window(self):
-        source = Path("app/core.py").read_text(encoding="utf-8")
-        self.assertIn("Natural TTS mode", source)
-        self.assertNotIn("fit Myanmar voice", source)
+    def test_source_window_narrator_fit_preserves_pitch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "tts.wav"
+            output = root / "window.wav"
+            source.write_bytes(b"tts")
+            calls = []
+
+            def fake_run(cmd, **_kwargs):
+                calls.append(cmd)
+                Path(cmd[-1]).write_bytes(b"fitted")
+                return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+            with mock.patch.object(core, "probe_wav_duration", side_effect=[6.0, 3.0]), \
+                 mock.patch.object(core.subprocess, "run", side_effect=fake_run):
+                duration = core.fit_narrator_to_source_window("ffmpeg", "ffprobe", source, output, 3.0)
+
+            self.assertEqual(duration, 3.0)
+            af = calls[0][calls[0].index("-af") + 1]
+            self.assertIn("rubberband=tempo=2.00000000:pitch=1:formant=preserved", af)
+            self.assertIn("atrim=duration=3.000000", af)
+
+    def test_source_window_fit_falls_back_without_rubberband(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "tts.wav"
+            output = root / "window.wav"
+            source.write_bytes(b"tts")
+            failed = SimpleNamespace(returncode=1, stderr="No such filter: rubberband", stdout="")
+            with mock.patch.object(core, "probe_wav_duration", return_value=6.0), \
+                 mock.patch.object(core.subprocess, "run", return_value=failed), \
+                 mock.patch.object(core, "fit_audio_to_window", return_value=3.0) as fallback:
+                duration = core.fit_narrator_to_source_window("ffmpeg", "ffprobe", source, output, 3.0)
+
+            self.assertEqual(duration, 3.0)
+            fallback.assert_called_once_with("ffmpeg", "ffprobe", source, output, 3.0)
 
 
 if __name__ == "__main__":

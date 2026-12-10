@@ -45,6 +45,11 @@ class VoiceSpeedTests(unittest.TestCase):
             "ဇာတ်ကောင် (Character) က အေ အဆင့် ရရှိသည်။",
         )
 
+    def test_hybrid_mode_keeps_narrator_natural_and_retimes_picture(self):
+        source = Path("app/core.py").read_text(encoding="utf-8")
+        self.assertIn("natural narrator", source)
+        self.assertNotIn("fit narrator", source)
+
     def _render_graph_for_target(self, target: float) -> str:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

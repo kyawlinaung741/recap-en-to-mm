@@ -55,10 +55,12 @@ class HybridAudioTests(unittest.TestCase):
                     "ffmpeg", "ffprobe", root / "source.mp4", timing,
                     video_output, audio_output,
                     original_audio_duck_percent=18,
+                    bgm_volume_percent=40,
                 )
 
             graph = calls[2]
             self.assertIn("anullsrc=r=48000:cl=stereo", graph)
+            self.assertIn("volume=0.400", graph)
             self.assertIn("volume=1.000", graph)
             self.assertIn("alimiter=limit=0.92", graph)
             self.assertTrue(video_output.is_file())
@@ -96,6 +98,22 @@ class HybridAudioTests(unittest.TestCase):
 
             graph = fake_run.graph
             self.assertIn("anullsrc", graph)
+
+    def test_final_mux_keeps_video_clock_instead_of_shortest_truncation(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            output = root / "final.mp4"
+            calls = []
+
+            def fake_run(cmd, **_kwargs):
+                calls.append(cmd)
+                output.write_bytes(b"muxed")
+                return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+            with mock.patch.object(core.subprocess, "run", side_effect=fake_run):
+                core.mux_audio("ffmpeg", root / "video.mp4", root / "audio.wav", output)
+
+            self.assertNotIn("-shortest", calls[0])
 
     def test_old_ffmpeg_filter_script_error_uses_per_part_fallback(self):
         with tempfile.TemporaryDirectory() as td:

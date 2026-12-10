@@ -1827,18 +1827,11 @@ class EdgeSmartSync:
             if self.full_movie_dub:
                 speech_start = max(0.0, float(seg.get("speech_start", seg["video_start"])))
                 speech_end = max(speech_start + 0.08, float(seg.get("speech_end", seg["video_end"])))
-                # Keep the movie clock authoritative. Fit only the Myanmar
-                # narrator into the original speech window; the picture and
-                # every non-dialogue scene therefore retain their normal flow.
-                window = speech_end - speech_start
-                fitted_dir = paths.tts_parts.parent / "tts_parts_source_window"
-                fitted_dir.mkdir(parents=True, exist_ok=True)
-                fitted = fitted_dir / f"{base}.wav"
-                if not fitted.is_file():
-                    self.log(f"⏱️ [{idx}/{len(segments)}] fit narrator {duration:.2f}s → source window {window:.2f}s")
-                    fit_narrator_to_source_window(self.ffmpeg, self.ffprobe, part, fitted, window)
-                part = fitted
-                duration = probe_wav_duration(self.ffprobe, part)
+                # Keep the generated narrator natural. Only the source
+                # dialogue picture window is retimed to this audio duration;
+                # non-dialogue gaps/scenes stay in the movie and are never
+                # cut to force the narrator into the original speech window.
+                self.log(f"🎙️ [{idx}/{len(segments)}] natural narrator {duration:.2f}s for source dialogue {speech_start:.2f}–{speech_end:.2f}s")
                 gap = max(0.0, speech_start - float(producer_state["source_cursor"]))
                 start_time = float(producer_state["cursor"]) + gap
                 end_time = start_time + duration

@@ -344,6 +344,20 @@ class App(tk.Tk):
         ttk.Checkbutton(source_box, text="Full Movie Dub / Hybrid Sync",
                         variable=self.full_movie_dub).grid(row=3, column=0, columnspan=2, sticky="w", pady=(5, 3))
         hint(3, "ဖွင့်ထားရင် movie scene အားလုံးကို ထိန်းပြီး dialogue အခန်းမှာပဲ video speed/slow လုပ်မယ်")
+        self._bgm_volume_scale_var = tk.DoubleVar(value=float(self.bgm_volume.get()))
+        hybrid_bgm_frame = ttk.Frame(source_box)
+        hybrid_bgm_frame.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(2, 3))
+        hybrid_bgm_frame.columnconfigure(1, weight=1)
+        ttk.Label(hybrid_bgm_frame, text="BGM vol", width=9).grid(row=0, column=0, sticky="w")
+        ttk.Scale(hybrid_bgm_frame, from_=0, to=200, orient="horizontal",
+                  variable=self._bgm_volume_scale_var, command=self._bgm_volume_changed).grid(
+                      row=0, column=1, sticky="ew")
+        self.bgm_volume_label = ttk.Label(hybrid_bgm_frame, text="", width=13, anchor="e")
+        self.bgm_volume_label.grid(row=0, column=2, padx=(8, 0))
+        self._bgm_volume_changed(self.bgm_volume.get())
+        ttk.Label(source_box, text="Hybrid Sync ရဲ့ dialogue မဟုတ်သော gap/scene များရှိ original background audio volume",
+                  style="Muted.TLabel", wraplength=hint_wrap, justify="left").grid(
+                      row=5, column=0, columnspan=3, sticky="w", pady=(0, 5))
 
         self.edge_voice_label = ttk.Label(source_box, text="Narrator Voice")
         self.edge_voice_label.grid(row=11, column=0, sticky="w", padx=(0, 8), pady=3)
@@ -457,16 +471,6 @@ class App(tk.Tk):
         self.voice_volume_label = ttk.Label(volume_frame, text="", width=13, anchor="e")
         self.voice_volume_label.grid(row=0, column=2, padx=(8, 0))
         self._voice_volume_changed(self.voice_volume.get())
-        self._bgm_volume_scale_var = tk.DoubleVar(value=float(self.bgm_volume.get()))
-        bgm_frame = ttk.Frame(self.zoom_slider.master)
-        bgm_frame.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 0))
-        bgm_frame.columnconfigure(1, weight=1)
-        ttk.Label(bgm_frame, text="BGM vol", width=9).grid(row=0, column=0, sticky="w")
-        ttk.Scale(bgm_frame, from_=0, to=200, orient="horizontal", variable=self._bgm_volume_scale_var,
-                  command=self._bgm_volume_changed).grid(row=0, column=1, sticky="ew")
-        self.bgm_volume_label = ttk.Label(bgm_frame, text="", width=13, anchor="e")
-        self.bgm_volume_label.grid(row=0, column=2, padx=(8, 0))
-        self._bgm_volume_changed(self.bgm_volume.get())
         ttk.Checkbutton(self.zoom_slider.master, text="Short pauses (~0.25 s between lines)",
                         variable=self.short_pauses).grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
         frame_row = ttk.Frame(self.zoom_slider.master)

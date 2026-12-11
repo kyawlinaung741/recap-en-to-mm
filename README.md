@@ -36,7 +36,7 @@ Narrator only · Whisper + Gemini · Microsoft Edge TTS (Myanmar) · Smart Sync
 |---|---|
 | Windows | 10 / 11 (64-bit) |
 | Python | **3.12, 64-bit** — [python.org](https://www.python.org/downloads/) ကနေ သွင်းပါ။ "Add python.exe to PATH" နဲ့ "tcl/tk" ကို အမှန်ခြစ်ပါ |
-| FFmpeg | `ffmpeg.exe` + `ffprobe.exe` — မရှိရင် `INSTALL_REQUIREMENTS.bat` က အလိုလို download လုပ်ပေးတယ် ([gyan.dev builds](https://www.gyan.dev/ffmpeg/builds/)) |
+| FFmpeg | `ffmpeg.exe` + `ffprobe.exe` — `INSTALL_REQUIREMENTS.bat` က GTX 1070/NVENC API 13.0 နဲ့ ကိုက်ညီတဲ့ FFmpeg **8.0.1** ကို pin လုပ်ပြီး download လုပ်ပေးတယ် |
 | Gemini API key | အခမဲ့ ရတယ် — [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | Internet | Gemini နဲ့ Edge TTS အတွက် |
 | GPU | မဖြစ်မနေ မလိုဘူး။ NVIDIA NVENC၊ Intel Quick Sync သို့မဟုတ် AMD AMF ရှိရင် video render ပိုမြန်တယ်။ မရှိရင် CPU နဲ့ အလိုလို လုပ်တယ် |

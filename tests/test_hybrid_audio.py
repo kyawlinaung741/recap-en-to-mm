@@ -99,6 +99,37 @@ class HybridAudioTests(unittest.TestCase):
             graph = fake_run.graph
             self.assertIn("anullsrc", graph)
 
+    def test_hybrid_render_applies_selected_canvas_before_overlays(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            video_output = root / "video.mp4"
+            audio_output = root / "audio.wav"
+            tts = root / "tts.wav"
+            tts.write_bytes(b"tts")
+
+            def fake_run(cmd, **_kwargs):
+                if "-filter_complex_script" in cmd:
+                    fake_run.graph = Path(cmd[cmd.index("-filter_complex_script") + 1]).read_text(encoding="utf-8")
+                Path(cmd[-1]).write_bytes(b"rendered")
+                return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+            timing = [{"source_start": 0.0, "source_end": 2.0,
+                       "audio_duration": 2.0, "audio_start": 0.0,
+                       "audio_file": str(tts)}]
+            layout = core.frame_layout("9:16", "blur", 1920, 1080, canvas=(1080, 1920))
+            with mock.patch.object(core, "probe_duration", return_value=2.0), mock.patch.object(
+                core.subprocess, "run", side_effect=fake_run
+            ):
+                core.render_full_movie_sync(
+                    "ffmpeg", "ffprobe", root / "source.mp4", timing,
+                    video_output, audio_output, layout=layout,
+                    mirror_video=False, zoom_factor=1.0,
+                )
+
+            self.assertIn("concat=n=1:v=1:a=0[vhybrid]", fake_run.graph)
+            self.assertIn("[vhybrid]split=2", fake_run.graph)
+            self.assertIn("scale=1080:1920", fake_run.graph)
+
     def test_final_mux_keeps_video_clock_instead_of_shortest_truncation(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

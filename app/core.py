@@ -1351,11 +1351,13 @@ def apply_production_overlays(
     if not boxes and not title_text and not extra_text and not subtitle_track and not (logo_file and logo_file.is_file()):
         return input_video
 
-    # Keep the selected Intel QSV path for both Hybrid rendering and the final
-    # production overlay pass. QSV expects NV12 at the encoder boundary; using
-    # that format after the software alpha/blur filters avoids a silent pixel
-    # conversion path that can drop the composited overlay on Windows.
-    overlay_encoder = encoder
+    # Hybrid assembly may use Intel QSV for speed, but the production overlay
+    # pass must preserve software-composited blur and RGBA subtitle PNG layers.
+    # On some Windows Intel QSV/FFmpeg combinations the encode exits successfully
+    # while the composited layers are absent in the resulting file. Use the
+    # software encoder for this final composition pass; keep the user's selected
+    # encoder unchanged for the much larger Hybrid part-rendering stage.
+    overlay_encoder = "libx264" if encoder == "h264_qsv" else encoder
 
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(input_video)]
     input_index = 1

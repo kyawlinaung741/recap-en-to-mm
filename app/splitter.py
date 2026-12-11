@@ -334,7 +334,9 @@ def render_part(ffmpeg: str, source: str | Path, start: float, end: float, outpu
         raise InterruptedError("Stopped")
     if code != 0 and encoder != "libx264":
         if log is not None:
-            log(f"⚠️ {output.name}: {encoder} failed/timed out; retrying this part with CPU.")
+            detail = " ".join(err.strip().split())[-500:]
+            log(f"⚠️ {output.name}: {encoder} failed/timed out; retrying this part with CPU."
+                + (f" FFmpeg: {detail}" if detail else ""))
         # No global encoder change: the next part attempts the selected GPU again.
         code, err = run(encoder_args("libx264", quality), cpu_timeout)
         used = "libx264"
@@ -429,7 +431,11 @@ def split_video(source: str | Path, settings: dict[str, Any], *, ffmpeg: str, ff
     done: list[Path] = []
     completed_seconds = 0.0
     state_lock = threading.Lock()
-    workers = max(1, min(2, int(settings.get("parallel_workers", 2) or 1)))
+    # Keep only one FFmpeg render active. Visual filters, audio encoding and
+    # GPU fallback can still load the CPU heavily when two parts run together.
+    # The setting is intentionally capped at one so old config files cannot
+    # accidentally re-enable parallel rendering.
+    workers = 1
     untouched_original = ratio.casefold() == "original"
     jobs: list[tuple[dict[str, Any], Path, str, list[dict[str, Any]]]] = []
 
@@ -454,7 +460,7 @@ def split_video(source: str | Path, settings: dict[str, Any], *, ffmpeg: str, ff
                              "opacity": settings.get("label_opacity", 1.0)})
         jobs.append((p, out, key, overlays))
 
-    log(f"⚙️ Parallel workers: {workers} · NVENC first · CPU fallback per failed part")
+    log(f"⚙️ Sequential workers: {workers} · GPU first · CPU fallback per failed part")
     allow_copy = (untouched_original and not fixed and not settings.get("label_on", False)
                   and quality == "1080" and int(layout["cw"]) == sw and int(layout["ch"]) == sh)
     if allow_copy:
@@ -473,24 +479,27 @@ def split_video(source: str | Path, settings: dict[str, Any], *, ffmpeg: str, ff
         return p, out, key, used
 
     if jobs:
-        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="split-render") as pool:
-            futures = {pool.submit(render_job, job): job for job in jobs}
+        # Deliberately render one part at a time. FFmpeg filters and audio work
+        # still use the CPU even when the video encoder is on the GPU. Running
+        # two jobs together can therefore make the whole laptop unusable.
+        for job in jobs:
             try:
-                for future in as_completed(futures):
-                    if stop is not None and stop.is_set():
-                        for pending in futures:
-                            pending.cancel()
-                        raise InterruptedError("Stopped")
-                    p, out, key, used = future.result()
-                    with state_lock:
-                        state[out.name] = key
-                        state_file.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-                        done.append(out)
-                        completed_seconds += p["end"] - p["start"]
-                        if progress is not None:
-                            progress(min(1.0, completed_seconds / max(0.1, duration)),
-                                     f"Part {p['n']}/{total} · {used}")
-                    log(f"✅ {out.name} · {used}")
+                p, out, key, used = render_job(job)
+                with state_lock:
+                    state[out.name] = key
+                    state_file.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+                    done.append(out)
+                    completed_seconds += p["end"] - p["start"]
+                    if progress is not None:
+                        progress(min(1.0, completed_seconds / max(0.1, duration)),
+                                 f"Part {p['n']}/{total} · {used}")
+                log(f"✅ {out.name} · {used}")
+                # A detected encoder can still fail at runtime when the NVIDIA
+                # driver/CUDA session is unavailable. Do not pay that failure
+                # penalty again for every remaining part in this run.
+                if used == "libx264" and encoder in GPU_ENCODERS:
+                    encoder = "libx264"
+                    log("⚠️ GPU encoder unavailable for this run; remaining parts will use CPU libx264 directly.")
             except Exception:
                 if stop is not None and stop.is_set():
                     for proc in list(procs or []):

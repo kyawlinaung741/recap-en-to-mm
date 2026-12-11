@@ -101,7 +101,7 @@ Window ထိပ်က **Splitter** tab ကို နှိပ်ပါ။ ရ�
 
 - မူရင်း frame၊ မူရင်း 1080p resolution၊ Text Box / Part Number မပါဘဲ start/end နှစ်ခုလုံး keyframe နဲ့ နီးမှသာ **Stream Copy** သုံးပြီး ပြန် encode မလုပ်ပါ။
 - Filter၊ ratio၊ blur/crop၊ စာသား၊ 720p/480p သို့မဟုတ် keyframe မကိုက်တဲ့အခါ FFmpeg မှာ ရှိတဲ့ GPU encoder ကို **NVIDIA NVENC → Intel Quick Sync → AMD AMF** အစဉ်နဲ့ ရွေးသုံးပါတယ်။
-- GPU encoder မအောင်မြင်ခြင်း သို့မဟုတ် timeout ဖြစ်ရင် အဲဒီအပိုင်းတစ်ခုတည်းကို **CPU libx264** နဲ့ ပြန်လုပ်ပြီး နောက်အပိုင်းမှာ GPU ကို ပြန်စမ်းပါတယ်။ အပိုင်း ၂ ခုအထိ parallel render လုပ်ပြီး STOP/ပြန် START လုပ်လျှင် checkpoint ကနေ ဆက်နိုင်ပါတယ်။
+- GPU encoder မအောင်မြင်ခြင်း သို့မဟုတ် timeout ဖြစ်ရင် အဲဒီအပိုင်းတစ်ခုတည်းကို **CPU libx264** နဲ့ ပြန်လုပ်ပြီး နောက်အပိုင်းမှာ GPU ကို ပြန်စမ်းပါတယ်။ CPU မဝန်ပိုအောင် part တစ်ခုကို ပြီးအောင်လုပ်ပြီးမှ နောက် part ကို ဆက်လုပ်ပါတယ်။ STOP/ပြန် START လုပ်လျှင် checkpoint ကနေ ဆက်နိုင်ပါတယ်။
 
 ## Gemini TTS အသံ
 

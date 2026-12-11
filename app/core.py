@@ -1010,96 +1010,100 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                            timing: list[dict[str, Any]], video_output: Path,
                            audio_output: Path, encoder: str = "libx264",
                            quality: str = "1080") -> None:
-    """Retime only speech windows and preserve every non-speech scene.
+    """Retime speech windows while preserving every non-speech scene.
 
-    Each dialogue window is stretched/compressed to the generated Myanmar TTS
-    duration. Gaps are copied through the same concat timeline unchanged. The
-    original audio is silent during retimed dialogue windows, while music/SFX
-    in gaps remains in the output; delayed TTS is mixed over that timeline.
+    This intentionally renders one short video/audio part at a time and then
+    concatenates the parts.  It avoids a giant filter graph and therefore works
+    with older Windows FFmpeg builds that do not provide
+    ``-filter_complex_script`` and with long movies whose command line would
+    exceed Windows' process-creation limit.
     """
     if not timing:
         raise ValueError("Hybrid Full Movie Sync requires translated segments")
     source_duration = probe_duration(ffprobe, source)
     timing = sorted(timing, key=lambda row: float(row.get("source_start", row.get("video_start", 0.0))))
-    video_parts: list[str] = []
-    audio_parts: list[str] = []
-    inputs = ["-i", str(source)]
+    work_dir = video_output.parent / (video_output.stem + "_parts")
+    if work_dir.exists():
+        shutil.rmtree(work_dir, ignore_errors=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    video_parts: list[Path] = []
+    audio_parts: list[Path] = []
     cursor_source = 0.0
-    cursor_output = 0.0
-    timeline: list[dict[str, Any]] = []
     part_index = 0
 
-    for item in timing:
-        start = max(cursor_source, float(item.get("source_start", item.get("video_start", 0.0))))
-        end = min(source_duration, float(item.get("source_end", item.get("video_end", start))))
-        if end <= start + 0.01:
-            continue
-        if start > cursor_source + 0.01:
-            gap = start - cursor_source
-            video_parts.append(f"[0:v]trim=start={cursor_source:.6f}:end={start:.6f},setpts=PTS-STARTPTS[v{part_index}]")
-            audio_parts.append(f"[0:a]atrim=start={cursor_source:.6f}:end={start:.6f},asetpts=PTS-STARTPTS[a{part_index}]")
-            part_index += 1
-            cursor_output += gap
-        target = max(0.08, float(item["audio_duration"]))
-        factor = target / (end - start)
-        video_parts.append(
-            f"[0:v]trim=start={start:.6f}:end={end:.6f},setpts={factor:.9f}*(PTS-STARTPTS),"
-            f"trim=duration={target:.6f},setpts=PTS-STARTPTS[v{part_index}]"
-        )
-        # Silence only this dialogue window in the original track. The source
-        # audio in all gaps is retained, so music/effects are not lost globally.
-        audio_parts.append(
-            f"anullsrc=r=48000:cl=stereo,atrim=duration={target:.6f},asetpts=PTS-STARTPTS[a{part_index}]"
-        )
-        timeline.append({**item, "audio_start": cursor_output, "audio_end": cursor_output + target,
-                        "source_start": start, "source_end": end})
-        cursor_output += target
-        cursor_source = end
-        part_index += 1
-    if cursor_source < source_duration - 0.01:
-        video_parts.append(f"[0:v]trim=start={cursor_source:.6f}:end={source_duration:.6f},setpts=PTS-STARTPTS[v{part_index}]")
-        audio_parts.append(f"[0:a]atrim=start={cursor_source:.6f}:end={source_duration:.6f},asetpts=PTS-STARTPTS[a{part_index}]")
-        part_index += 1
-    if not timeline or not video_parts:
-        raise RuntimeError("No valid speech windows found for Hybrid Full Movie Sync")
-
-    graph = video_parts + audio_parts
-    video_labels = "".join(f"[v{i}]" for i in range(part_index) if any(f"[v{i}]" in x for x in video_parts))
-    audio_labels = "".join(f"[a{i}]" for i in range(part_index) if any(f"[a{i}]" in x for x in audio_parts))
-    video_count = sum(1 for x in video_parts if "[v" in x)
-    audio_count = sum(1 for x in audio_parts if "[a" in x)
-    graph.append(video_labels + f"concat=n={video_count}:v=1:a=0[vout]")
-    graph.append(audio_labels + f"concat=n={audio_count}:v=0:a=1[base]")
-    tts_labels = ["[base]"]
-    for index, item in enumerate(timeline, start=1):
-        inputs += ["-i", str(item["audio_file"])]
-        delay = max(0, int(round(float(item["audio_start"]) * 1000)))
-        label = f"tts{index}"
-        graph.append(f"[{index}:a]adelay={delay}:all=1,aresample=48000[{label}]")
-        tts_labels.append(f"[{label}]")
-    graph.append("".join(tts_labels) + f"amix=inputs={len(tts_labels)}:duration=first:dropout_transition=0[outa]")
-    filter_script = video_output.with_name(video_output.stem + ".filter_complex.txt")
-    filter_script.write_text(";\n".join(graph), encoding="utf-8")
-    try:
-        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", *inputs,
-               "-filter_complex_script", str(filter_script), "-map", "[vout]", "-map", "[outa]",
-               *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
-               "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(video_output)]
+    def run_checked(cmd: list[str], label: str, output: Path) -> None:
         result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if result.returncode != 0 or not video_output.is_file():
-            video_output.unlink(missing_ok=True)
-            raise RuntimeError(f"Hybrid Full Movie Sync render failed:\n{result.stderr[-4000:]}")
+        if result.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
+            output.unlink(missing_ok=True)
+            raise RuntimeError(f"Hybrid Full Movie Sync {label} failed:\n{result.stderr[-4000:]}")
+
+    def render_video_segment(start: float, duration: float, target: float, index: int) -> Path:
+        output = work_dir / f"part_{index:06d}_video.mp4"
+        source_duration_part = max(0.02, float(duration))
+        factor = max(0.01, float(target) / source_duration_part)
+        if abs(factor - 1.0) < 1e-7:
+            vf = "setpts=PTS-STARTPTS"
+        else:
+            vf = f"setpts={factor:.9f}*(PTS-STARTPTS),trim=duration={target:.6f},setpts=PTS-STARTPTS"
+        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+               "-ss", f"{start:.6f}", "-t", f"{source_duration_part:.6f}", "-i", str(source),
+               "-an", "-vf", vf, "-t", f"{target:.6f}",
+               *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
+               "-video_track_timescale", "30000", "-movflags", "+faststart", str(output)]
+        run_checked(cmd, f"video part {index}", output)
+        return output
+
+    def render_gap_audio(start: float, duration: float, index: int) -> Path:
+        output = work_dir / f"part_{index:06d}_audio.wav"
+        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+               "-ss", f"{start:.6f}", "-t", f"{duration:.6f}", "-i", str(source), "-vn",
+               "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output)]
+        run_checked(cmd, f"gap audio part {index}", output)
+        return output
+
+    try:
+        for item in timing:
+            start = max(cursor_source, float(item.get("source_start", item.get("video_start", 0.0))))
+            end = min(source_duration, float(item.get("source_end", item.get("video_end", start))))
+            if end <= start + 0.01:
+                continue
+            if start > cursor_source + 0.01:
+                gap = start - cursor_source
+                video_parts.append(render_video_segment(cursor_source, gap, gap, part_index))
+                audio_parts.append(render_gap_audio(cursor_source, gap, part_index))
+                part_index += 1
+            target = max(0.08, float(item["audio_duration"]))
+            video_parts.append(render_video_segment(start, end - start, target, part_index))
+            fitted = work_dir / f"part_{part_index:06d}_audio.wav"
+            fit_audio_to_window(ffmpeg, ffprobe, Path(item["audio_file"]), fitted, target)
+            audio_parts.append(fitted)
+            cursor_source = end
+            part_index += 1
+
+        if cursor_source < source_duration - 0.01:
+            tail = source_duration - cursor_source
+            video_parts.append(render_video_segment(cursor_source, tail, tail, part_index))
+            audio_parts.append(render_gap_audio(cursor_source, tail, part_index))
+        if not video_parts or len(video_parts) != len(audio_parts):
+            raise RuntimeError("No valid speech windows found for Hybrid Full Movie Sync")
+
+        joined_video = work_dir / "joined_video.mp4"
+        joined_audio = work_dir / "joined_audio.wav"
+        concat_video_parts(ffmpeg, video_parts, joined_video, work_dir)
+        concat_audio(ffmpeg, audio_parts, joined_audio, work_dir)
+        mux_audio(ffmpeg, joined_video, joined_audio, video_output)
+        extract = subprocess.run(
+            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(video_output),
+             "-map", "0:a:0", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(audio_output)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        if extract.returncode != 0 or not audio_output.is_file():
+            audio_output.unlink(missing_ok=True)
+            raise RuntimeError(f"Hybrid Full Movie Sync audio extraction failed:\n{extract.stderr[-3000:]}")
     finally:
-        filter_script.unlink(missing_ok=True)
-    # Extract the already-synchronised audio to the expected WAV checkpoint.
-    extract = subprocess.run(
-        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(video_output),
-         "-map", "0:a:0", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(audio_output)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
-    if extract.returncode != 0 or not audio_output.is_file():
-        audio_output.unlink(missing_ok=True)
-        raise RuntimeError(f"Hybrid Full Movie Sync audio extraction failed:\n{extract.stderr[-3000:]}")
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 
 
 

@@ -983,6 +983,27 @@ def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path, volume_percen
         raise RuntimeError(f"Final mux failed:\n{result.stderr[-4000:]}")
 
 
+def normalize_hybrid_overlay_input(
+    ffmpeg: str, input_video: Path, output_video: Path, encoder: str,
+    quality: str, log: LogFn = _noop,
+) -> Path:
+    """Make a clean CFR intermediate for the optional Hybrid overlay flow."""
+    output_video.unlink(missing_ok=True)
+    pixel_format = "nv12" if encoder == "h264_qsv" else "yuv420p"
+    log("🔧 Hybrid Compatibility Overlay — normalizing video to zero-based CFR 30 FPS")
+    cmd = [
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(input_video),
+        "-an", "-vf", f"setpts=PTS-STARTPTS,fps=30,format={pixel_format}",
+        *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
+        "-video_track_timescale", "30000", "-movflags", "+faststart", str(output_video),
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode != 0 or not output_video.is_file() or output_video.stat().st_size == 0:
+        output_video.unlink(missing_ok=True)
+        raise RuntimeError(f"Hybrid compatibility video normalization failed:\n{result.stderr[-4000:]}")
+    return output_video
+
+
 def fit_audio_to_window(ffmpeg: str, ffprobe: str, source: Path, output: Path,
                         target_duration: float) -> float:
     """Fit translated speech to its original window without retiming the picture."""
@@ -1581,6 +1602,7 @@ class EdgeSmartSync:
         frame_fill: str = "blur",
         video_quality: str = "1080",
         full_movie_dub: bool = False,
+        hybrid_overlay_mode: str = "auto",
         overlays: dict[str, Any] | None = None,
         log: LogFn = _noop,
         progress: Callable[[int, int, str], None] | None = None,
@@ -1604,6 +1626,8 @@ class EdgeSmartSync:
         self.frame_fill = frame_fill if frame_fill in FRAME_FILLS else "blur"
         self.video_quality = globals()["video_quality"](video_quality)
         self.full_movie_dub = bool(full_movie_dub)
+        mode = str(hybrid_overlay_mode or "auto").lower().strip()
+        self.hybrid_overlay_mode = mode if mode in {"auto", "standard", "compatibility"} else "auto"
         self.smooth_freeze_fallback = bool(smooth_freeze_fallback)
         self.max_freeze_hold = max(0.15, min(float(max_freeze_hold), 1.50))
         self.render_final_video = bool(render_final_video)
@@ -1947,9 +1971,17 @@ class EdgeSmartSync:
             out_plan["subtitle_srt"] = track["srt"]
             atomic_write_json(paths.plan, out_plan)
         if render_overlays.get("_subtitle_png_track") or self.overlays.get("blur_boxes") or str(self.overlays.get("title_text") or "").strip() or str(self.overlays.get("logo_path") or "").strip() or str(self.overlays.get("extra_text") or "").strip():
-            self.log("🎨 Production overlay pass — Blur / Title PNG / Logo...")
+            requested_mode = self.hybrid_overlay_mode
+            overlay_mode = ("compatibility" if self.full_movie_dub else "standard") if requested_mode == "auto" else requested_mode
+            self.log(f"🎨 Production overlay pass — mode={overlay_mode} | Blur / Title PNG / Logo...")
+            overlay_input = paths.synced_video_noaudio
+            if self.full_movie_dub and overlay_mode == "compatibility":
+                overlay_input = normalize_hybrid_overlay_input(
+                    self.ffmpeg, overlay_input, paths.work / "hybrid_overlay_cfr30.mp4",
+                    encoder, self.video_quality, self.log,
+                )
             video_for_mux = apply_production_overlays(
-                self.ffmpeg, paths.synced_video_noaudio, paths.decorated_video_noaudio,
+                self.ffmpeg, overlay_input, paths.decorated_video_noaudio,
                 render_overlays, encoder, paths.work, self.log, frame_size=(layout["cw"], layout["ch"]),
                 quality=self.video_quality,
             )

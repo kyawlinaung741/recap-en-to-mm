@@ -992,13 +992,18 @@ def mix_full_movie_dub(ffmpeg: str, ffprobe: str, source_video: Path,
         labels.append(f"[{label}]")
     graph.append("".join(labels) + f"amix=inputs={len(labels)}:duration=first:dropout_transition=0,"
                  f"volume={max(0.01, int(volume_percent) / 100.0):.3f},alimiter=limit=0.95:level=disabled[out]")
-    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", *inputs,
-           "-filter_complex", ";".join(graph), "-map", "[out]", "-t", f"{duration:.6f}",
-           "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output)]
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if result.returncode != 0 or not output.is_file():
-        output.unlink(missing_ok=True)
-        raise RuntimeError(f"Full movie dubbed-audio mix failed:\n{result.stderr[-4000:]}")
+    filter_script = output.with_name(output.stem + ".filter_complex.txt")
+    filter_script.write_text(";\n".join(graph), encoding="utf-8")
+    try:
+        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", *inputs,
+               "-filter_complex_script", str(filter_script), "-map", "[out]", "-t", f"{duration:.6f}",
+               "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output)]
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if result.returncode != 0 or not output.is_file():
+            output.unlink(missing_ok=True)
+            raise RuntimeError(f"Full movie dubbed-audio mix failed:\n{result.stderr[-4000:]}")
+    finally:
+        filter_script.unlink(missing_ok=True)
 
 
 def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
@@ -1073,14 +1078,19 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
         graph.append(f"[{index}:a]adelay={delay}:all=1,aresample=48000[{label}]")
         tts_labels.append(f"[{label}]")
     graph.append("".join(tts_labels) + f"amix=inputs={len(tts_labels)}:duration=first:dropout_transition=0[outa]")
-    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", *inputs,
-           "-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[outa]",
-           *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
-           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(video_output)]
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if result.returncode != 0 or not video_output.is_file():
-        video_output.unlink(missing_ok=True)
-        raise RuntimeError(f"Hybrid Full Movie Sync render failed:\n{result.stderr[-4000:]}")
+    filter_script = video_output.with_name(video_output.stem + ".filter_complex.txt")
+    filter_script.write_text(";\n".join(graph), encoding="utf-8")
+    try:
+        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", *inputs,
+               "-filter_complex_script", str(filter_script), "-map", "[vout]", "-map", "[outa]",
+               *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
+               "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(video_output)]
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if result.returncode != 0 or not video_output.is_file():
+            video_output.unlink(missing_ok=True)
+            raise RuntimeError(f"Hybrid Full Movie Sync render failed:\n{result.stderr[-4000:]}")
+    finally:
+        filter_script.unlink(missing_ok=True)
     # Extract the already-synchronised audio to the expected WAV checkpoint.
     extract = subprocess.run(
         [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(video_output),

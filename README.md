@@ -39,7 +39,7 @@ Narrator only · Whisper + Gemini · Microsoft Edge TTS (Myanmar) · Smart Sync
 | FFmpeg | `ffmpeg.exe` + `ffprobe.exe` — မရှိရင် `INSTALL_REQUIREMENTS.bat` က အလိုလို download လုပ်ပေးတယ် ([gyan.dev builds](https://www.gyan.dev/ffmpeg/builds/)) |
 | Gemini API key | အခမဲ့ ရတယ် — [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | Internet | Gemini နဲ့ Edge TTS အတွက် |
-| NVIDIA GPU | မဖြစ်မနေ မလိုဘူး။ ရှိရင် Whisper နဲ့ video render ပိုမြန်တယ် (NVENC)။ မရှိရင် CPU နဲ့ အလိုလို လုပ်တယ် |
+| GPU | မဖြစ်မနေ မလိုဘူး။ NVIDIA NVENC၊ Intel Quick Sync သို့မဟုတ် AMD AMF ရှိရင် video render ပိုမြန်တယ်။ မရှိရင် CPU နဲ့ အလိုလို လုပ်တယ် |
 
 ## ထည့်သွင်းနည်း (တစ်ခါပဲ လုပ်ရ)
 
@@ -97,7 +97,11 @@ Window ထိပ်က **Splitter** tab ကို နှိပ်ပါ။ ရ�
 | **Part Number** | **Show** ကို ဖွင့်/ပိတ်ပါ။ `{n}` = 1, 2, 3 · `{mm}` = ၁, ၂, ၃ · `{total}` = အပိုင်း စုစုပေါင်း (`{mm}` သုံးရင် မြန်မာဂဏန်းနဲ့)။ ဥပမာ `Part {n}/{total}` → Part 2/5၊ `အပိုင်း {mm}/{total}` → အပိုင်း ၂/၅။ Preview ပေါ်မှာ ဆွဲရွှေ့ပါ။ |
 | **START SPLIT / STOP** | STOP ပြီး ပြန် START ရင် ပြီးပြီးသား အပိုင်းတွေကို ချန်ပြီး ကျန်တာပဲ ဆက်လုပ်ပါတယ်။ Setting ပြောင်းရင် အပိုင်းတွေကို ပြန်လုပ်ပါတယ်။ |
 
-အပိုင်းတိုင်းကို ပြန် encode လုပ်လို့ ဖြတ်တဲ့နေရာ အတိအကျ ဖြစ်ပါတယ် (NVIDIA GPU ရှိရင် NVENC နဲ့ မြန်ပါတယ် — 31 မိနစ် video ကို 9:16 + စာ + Part နံပါတ်နဲ့ 10 ပိုင်း ~4 မိနစ်)။
+**Smart Hybrid Render (GPU + CPU)**
+
+- မူရင်း frame၊ မူရင်း 1080p resolution၊ Text Box / Part Number မပါဘဲ start/end နှစ်ခုလုံး keyframe နဲ့ နီးမှသာ **Stream Copy** သုံးပြီး ပြန် encode မလုပ်ပါ။
+- Filter၊ ratio၊ blur/crop၊ စာသား၊ 720p/480p သို့မဟုတ် keyframe မကိုက်တဲ့အခါ FFmpeg မှာ ရှိတဲ့ GPU encoder ကို **NVIDIA NVENC → Intel Quick Sync → AMD AMF** အစဉ်နဲ့ ရွေးသုံးပါတယ်။
+- GPU encoder မအောင်မြင်ခြင်း သို့မဟုတ် timeout ဖြစ်ရင် အဲဒီအပိုင်းတစ်ခုတည်းကို **CPU libx264** နဲ့ ပြန်လုပ်ပြီး နောက်အပိုင်းမှာ GPU ကို ပြန်စမ်းပါတယ်။ အပိုင်း ၂ ခုအထိ parallel render လုပ်ပြီး STOP/ပြန် START လုပ်လျှင် checkpoint ကနေ ဆက်နိုင်ပါတယ်။
 
 ## Gemini TTS အသံ
 
@@ -136,7 +140,7 @@ Title / Logo / စာ / စာတန်း အရွယ်တွေကို fra
 - **အရှည်ကို အသံနဲ့ ညှိ** — ရုပ်တစ်ပိုင်းစီကို မြန်မာအသံ အရှည်အတိုင်း ဖြစ်အောင် နှေးတာ / မြန်တာ (`setpts`) လုပ်တယ်။
 - **အမြန်ဆုံး ၁.၂၅ ဆ** — ရုပ်ကို ၁.၂၅ ဆထက် ပိုမမြန်စေဘူး (`max_video_speed`)။ အသံက ဒီထက်တိုနေသေးရင် အဲ့အပိုင်းရဲ့ နောက်ဆုံးက ရုပ်နည်းနည်းကို ဖြတ်တယ်။ အသံက ပိုရှည်ရင် ရုပ်ကို နှေးပေးတယ်။
 - **Frame ကို တွဲတွက်** — အပိုင်းတိုင်းရဲ့ frame အရေအတွက်ကို အသံရဲ့ စုစုပေါင်း အချိန်နဲ့ တွက်တယ် (30 fps)။ အပိုင်း ရာနဲ့ချီ ရှိနေတောင် ရုပ်နဲ့ အသံ frame တစ်ဝက်ထက် ပိုမကွာဘူး။ အဆုံးမှာ log က `SYNC OK: picture=… narration=… diff=…` လို့ ပြပါတယ်။
-- **ပုံစံ (Ratio / Fill)** — NVIDIA ရှိရင် NVENC၊ မရှိရင် libx264 နဲ့ ထုတ်တယ်။
+- **ပုံစံ (Ratio / Fill)** — NVIDIA NVENC၊ Intel Quick Sync (`h264_qsv`)၊ AMD AMF (`h264_amf`) ထဲက ရရှိတာကို သုံးပြီး မရရင် libx264 နဲ့ ထုတ်တယ်။
 
   | Ratio | Video အရွယ် |
   |---|---|

@@ -157,13 +157,31 @@ def _has_audio(ffprobe: str, source: str | Path) -> bool:
     return bool(p.stdout.strip())
 
 
+GPU_ENCODERS = ("h264_nvenc", "h264_qsv", "h264_amf")
+
+
 def encoder_args(encoder: str, quality: str = "1080") -> list[str]:
-    """1080 / 720 = as before (Splitter was already fast); 480 = the fastest settings for low-end PCs."""
-    if video_quality(quality) == "480":
-        return (["-c:v", "h264_nvenc", "-preset", "p3", "-rc", "vbr", "-cq", "24", "-b:v", "0"]
-                if encoder == "h264_nvenc" else ["-c:v", "libx264", "-preset", "superfast", "-crf", "23"])
+    """Return hardware-specific H.264 settings, with libx264 as the safe fallback.
+
+    FFmpeg exposes different option names for NVIDIA NVENC, Intel Quick Sync and
+    AMD AMF. Keeping the argument sets separate prevents a laptop with one GPU
+    from receiving another vendor's options and then silently falling back to CPU.
+    """
+    q = video_quality(quality)
     if encoder == "h264_nvenc":
-        return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0"]
+        cq = {"1080": "21", "720": "23", "480": "24"}[q]
+        preset = {"1080": "p5", "720": "p4", "480": "p3"}[q]
+        return ["-c:v", encoder, "-preset", preset, "-rc", "vbr", "-cq", cq, "-b:v", "0"]
+    if encoder == "h264_qsv":
+        quality_value = {"1080": "21", "720": "24", "480": "27"}[q]
+        preset = {"1080": "medium", "720": "faster", "480": "veryfast"}[q]
+        return ["-c:v", encoder, "-preset", preset, "-global_quality", quality_value]
+    if encoder == "h264_amf":
+        qp = {"1080": "21", "720": "24", "480": "27"}[q]
+        return ["-c:v", encoder, "-usage", "transcoding", "-quality", "speed",
+                "-rc", "cqp", "-qp_i", qp, "-qp_p", qp]
+    if q == "480":
+        return ["-c:v", "libx264", "-preset", "superfast", "-crf", "23"]
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
 
 
@@ -259,7 +277,7 @@ def render_part(ffmpeg: str, source: str | Path, start: float, end: float, outpu
                 timeout_seconds: float | None = None, log: LogFn | None = None,
                 on_time: Callable[[float], None] | None = None, stop: threading.Event | None = None,
                 procs: list | None = None) -> str:
-    """Render one part. Returns 'stream-copy', 'h264_nvenc', or 'libx264'."""
+    """Render one part. Returns stream-copy, the selected GPU encoder, or libx264."""
     length = max(0.05, end - start)
     output.parent.mkdir(parents=True, exist_ok=True)
     temp = output.with_name(output.stem + ".partial" + output.suffix)
@@ -316,8 +334,8 @@ def render_part(ffmpeg: str, source: str | Path, start: float, end: float, outpu
         raise InterruptedError("Stopped")
     if code != 0 and encoder != "libx264":
         if log is not None:
-            log(f"⚠️ {output.name}: NVENC failed/timed out; retrying this part with CPU.")
-        # No global encoder change: the next part attempts NVENC again.
+            log(f"⚠️ {output.name}: {encoder} failed/timed out; retrying this part with CPU.")
+        # No global encoder change: the next part attempts the selected GPU again.
         code, err = run(encoder_args("libx264", quality), cpu_timeout)
         used = "libx264"
     if stop is not None and stop.is_set():
@@ -388,7 +406,7 @@ def split_video(source: str | Path, settings: dict[str, Any], *, ffmpeg: str, ff
     layout = frame_layout(ratio, fill, sw, sh, canvas=output_canvas(ratio, sw, sh, quality))
     cw = int(layout["cw"])
     encoders = ffmpeg_encoders(ffmpeg)
-    encoder = "h264_nvenc" if "h264_nvenc" in encoders else "libx264"
+    encoder = next((name for name in GPU_ENCODERS if name in encoders), "libx264")
     log(f"🎬 Frame {ratio} ({layout['cw']}x{layout['ch']}){' · ' + fill if ratio != 'Original' else ''} · encoder {encoder}"
         f" · quality {quality}p")
 

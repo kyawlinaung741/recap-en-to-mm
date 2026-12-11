@@ -1330,16 +1330,11 @@ def apply_production_overlays(
     if not boxes and not title_text and not extra_text and not subtitle_track and not (logo_file and logo_file.is_file()):
         return input_video
 
-    # Some Windows QSV builds report success for this graph but mishandle the
-    # software alpha/blur compositing result, leaving the burned-in subtitle
-    # and blur visually absent. Keep QSV for the expensive Hybrid Sync render,
-    # but use NVIDIA NVENC for this final compositing pass. If NVENC is not
-    # usable on the machine, the existing hardware-to-libx264 fallback below
-    # still preserves correctness.
+    # Keep the selected Intel QSV path for both Hybrid rendering and the final
+    # production overlay pass. QSV expects NV12 at the encoder boundary; using
+    # that format after the software alpha/blur filters avoids a silent pixel
+    # conversion path that can drop the composited overlay on Windows.
     overlay_encoder = encoder
-    if encoder == "h264_qsv" and (boxes or subtitle_track):
-        overlay_encoder = "h264_nvenc"
-        log("⚠️ QSV alpha/blur overlay compatibility workaround — overlay pass uses h264_nvenc; Hybrid render remains QSV")
 
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(input_video)]
     input_index = 1
@@ -1451,7 +1446,7 @@ def apply_production_overlays(
         graph.append(f"{current}[{subtitle_idx}:v]overlay=x={subtitle_track['x']}:y={subtitle_track['y']}:"
                      "eof_action=repeat:format=auto[vsubtitle]")
         current = "[vsubtitle]"
-    graph.append(f"{current}format=yuv420p[vout]")
+    graph.append(f"{current}format={'nv12' if overlay_encoder == 'h264_qsv' else 'yuv420p'}[vout]")
     cmd += ["-filter_complex", ";".join(graph), "-map", "[vout]", "-an"] + _encoder_args(overlay_encoder, quality) + ["-fps_mode", "cfr", "-r", "30", "-video_track_timescale", "30000", "-progress", "pipe:1", "-nostats", "-movflags", "+faststart", str(output_video)]
 
     # Stream FFmpeg's machine-readable progress so long blur/overlay renders are

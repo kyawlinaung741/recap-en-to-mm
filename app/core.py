@@ -968,42 +968,73 @@ def fit_audio_to_window(ffmpeg: str, ffprobe: str, source: Path, output: Path,
 def mix_full_movie_dub(ffmpeg: str, ffprobe: str, source_video: Path,
                        timing: list[dict[str, Any]], output: Path,
                        volume_percent: int = 100) -> None:
-    """Preserve the complete movie audio timeline and overlay Myanmar dialogue."""
+    """Build a complete timeline audio track without a giant filter graph.
+
+    This compatibility helper mirrors the Full Movie Sync audio behavior: source
+    music/effects are retained in gaps and translated speech replaces dialogue
+    windows.  Each short part is rendered independently, so older FFmpeg builds
+    and Windows command-line limits are both supported.
+    """
     if not timing:
         raise ValueError("Full movie dub requires translated segments")
-    duration = probe_duration(ffprobe, source_video)
-    inputs = ["-i", str(source_video)]
-    graph: list[str] = []
-    intervals: list[str] = []
-    for item in timing:
-        start = max(0.0, float(item["audio_start"]))
-        end = min(duration, float(item["audio_end"]))
-        if end > start + 0.01:
-            intervals.append(f"between(t,{start:.6f},{end:.6f})")
-        inputs += ["-i", str(item["audio_file"])]
-    if not intervals:
-        raise RuntimeError("No valid dialogue windows found for full movie dub")
-    graph.append(f"[0:a]volume=volume=0:enable='{'+'.join(intervals)}',aresample=48000[orig]")
-    labels = ["[orig]"]
-    for index, item in enumerate(timing, start=1):
-        delay_ms = max(0, int(round(float(item["audio_start"]) * 1000)))
-        label = f"dub{index}"
-        graph.append(f"[{index}:a]adelay={delay_ms}:all=1,aresample=48000[{label}]")
-        labels.append(f"[{label}]")
-    graph.append("".join(labels) + f"amix=inputs={len(labels)}:duration=first:dropout_transition=0,"
-                 f"volume={max(0.01, int(volume_percent) / 100.0):.3f},alimiter=limit=0.95:level=disabled[out]")
-    filter_script = output.with_name(output.stem + ".filter_complex.txt")
-    filter_script.write_text(";\n".join(graph), encoding="utf-8")
+    source_duration = probe_duration(ffprobe, source_video)
+    timing = sorted(timing, key=lambda row: float(row.get("source_start", row.get("video_start", 0.0))))
+    work_dir = output.parent / (output.stem + "_parts")
+    if work_dir.exists():
+        shutil.rmtree(work_dir, ignore_errors=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    parts: list[Path] = []
+    cursor = 0.0
+    index = 0
     try:
-        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", *inputs,
-               "-filter_complex_script", str(filter_script), "-map", "[out]", "-t", f"{duration:.6f}",
-               "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output)]
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if result.returncode != 0 or not output.is_file():
-            output.unlink(missing_ok=True)
-            raise RuntimeError(f"Full movie dubbed-audio mix failed:\n{result.stderr[-4000:]}")
+        for item in timing:
+            start = max(cursor, float(item.get("source_start", item.get("video_start", 0.0))))
+            end = min(source_duration, float(item.get("source_end", item.get("video_end", start))))
+            if end <= start + 0.01:
+                continue
+            if start > cursor + 0.01:
+                gap = start - cursor
+                gap_path = work_dir / f"part_{index:06d}.wav"
+                cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{cursor:.6f}",
+                       "-t", f"{gap:.6f}", "-i", str(source_video), "-vn", "-ar", "48000", "-ac", "2",
+                       "-c:a", "pcm_s16le", str(gap_path)]
+                result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                if result.returncode != 0 or not gap_path.is_file():
+                    raise RuntimeError(f"Full movie gap audio failed:\n{result.stderr[-3000:]}")
+                parts.append(gap_path)
+                index += 1
+            target = max(0.08, float(item["audio_duration"]))
+            fitted = work_dir / f"part_{index:06d}.wav"
+            fit_audio_to_window(ffmpeg, ffprobe, Path(item["audio_file"]), fitted, target)
+            parts.append(fitted)
+            cursor = end
+            index += 1
+        if cursor < source_duration - 0.01:
+            tail = source_duration - cursor
+            tail_path = work_dir / f"part_{index:06d}.wav"
+            cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{cursor:.6f}",
+                   "-t", f"{tail:.6f}", "-i", str(source_video), "-vn", "-ar", "48000", "-ac", "2",
+                   "-c:a", "pcm_s16le", str(tail_path)]
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if result.returncode != 0 or not tail_path.is_file():
+                raise RuntimeError(f"Full movie tail audio failed:\n{result.stderr[-3000:]}")
+            parts.append(tail_path)
+        if not parts:
+            raise RuntimeError("No valid dialogue windows found for full movie dub")
+        concat_audio(ffmpeg, parts, output, work_dir)
+        if int(volume_percent) != 100:
+            adjusted = work_dir / "adjusted.wav"
+            cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(output),
+                   "-af", f"volume={max(0.01, int(volume_percent) / 100.0):.3f},alimiter=limit=0.95:level=disabled",
+                   "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(adjusted)]
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if result.returncode != 0 or not adjusted.is_file():
+                raise RuntimeError(f"Full movie dubbed-audio volume adjustment failed:\n{result.stderr[-3000:]}")
+            adjusted.replace(output)
     finally:
-        filter_script.unlink(missing_ok=True)
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 
 
 def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
@@ -1015,7 +1046,7 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
     This intentionally renders one short video/audio part at a time and then
     concatenates the parts.  It avoids a giant filter graph and therefore works
     with older Windows FFmpeg builds that do not provide
-    ``-filter_complex_script`` and with long movies whose command line would
+    script-based FFmpeg filter graphs and with long movies whose command line would
     exceed Windows' process-creation limit.
     """
     if not timing:

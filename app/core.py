@@ -976,7 +976,7 @@ def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path, volume_percen
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(video), "-i", str(audio),
         "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", *volume, "-c:a", "aac", "-b:a", "192k",
-        "-shortest", "-movflags", "+faststart", str(output),
+        "-shortest", "-video_track_timescale", "30000", "-movflags", "+faststart", str(output),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
@@ -1450,7 +1450,7 @@ def apply_production_overlays(
                      "eof_action=repeat:format=auto[vsubtitle]")
         current = "[vsubtitle]"
     graph.append(f"{current}format=yuv420p[vout]")
-    cmd += ["-filter_complex", ";".join(graph), "-map", "[vout]", "-an"] + _encoder_args(overlay_encoder, quality) + ["-progress", "pipe:1", "-nostats", "-movflags", "+faststart", str(output_video)]
+    cmd += ["-filter_complex", ";".join(graph), "-map", "[vout]", "-an"] + _encoder_args(overlay_encoder, quality) + ["-fps_mode", "cfr", "-r", "30", "-video_track_timescale", "30000", "-progress", "pipe:1", "-nostats", "-movflags", "+faststart", str(output_video)]
 
     # Stream FFmpeg's machine-readable progress so long blur/overlay renders are
     # visible in the app log instead of appearing frozen until subprocess.run ends.
@@ -1518,7 +1518,7 @@ def apply_production_overlays(
         # Rebuild tail safely rather than trying to mutate codec options in-place.
         map_pos = cmd2.index("-map")
         prefix = cmd2[:map_pos] + ["-map", "[vout]", "-an"]
-        cmd2 = prefix + _encoder_args("libx264", quality) + ["-progress", "pipe:1", "-nostats", "-movflags", "+faststart", str(output_video)]
+        cmd2 = prefix + _encoder_args("libx264", quality) + ["-fps_mode", "cfr", "-r", "30", "-video_track_timescale", "30000", "-progress", "pipe:1", "-nostats", "-movflags", "+faststart", str(output_video)]
         return_code, stderr_text = run_overlay_with_progress(cmd2, "libx264")
     if return_code != 0 or not output_video.is_file() or output_video.stat().st_size < 5000:
         raise RuntimeError("Production overlay render failed: " + stderr_text[-3000:])

@@ -1,7 +1,7 @@
 # Recap → Myanmar (+ Splitter)
 
 **English၊ တရုတ်၊ ဟိန္ဒီ၊ ကိုရီးယား … ဘယ်ဘာသာနဲ့ ပြောထားတဲ့ recap / ဇာတ်လမ်းပြော video ကိုမဆို မြန်မာအသံနဲ့ ပြန်ထုတ်ပေးတဲ့ Windows tool**
-Full Movie Dub · Whisper + Gemini · Microsoft Edge TTS (Myanmar)
+Smart Sync · Whisper + Gemini · Microsoft Edge TTS (Myanmar)
 **Splitter** tab — ရှည်တဲ့ video ကို မိနစ်အလိုက် အပိုင်းခွဲ (Ratio + blur နောက်ခံ၊ စာ၊ Part နံပါတ်)
 
 > English: turns a recap/story video narrated in English, Chinese, Hindi, Korean … (detected by itself)
@@ -26,10 +26,9 @@ Full Movie Dub · Whisper + Gemini · Microsoft Edge TTS (Myanmar)
    - ပြန်ပြီးတိုင်း စစ်ဆေးတဲ့အဆင့် (audit) က ချန်ခဲ့တာ၊ နေရာလွဲတာ၊ ထပ်နေတာတွေကို ပြန်ပြင်တယ်။
    - မြန်မာစာလုံးထဲ တခြားဘာသာ စာလုံး ညှပ်ဝင်လာရင် (ဥပမာ "ဧည့်ခန်း" နေရာမှာ "မისခန်း") Gemini ကို ပြန်မေးတယ်။
 5. **အသံထုတ်** — Edge TTS မြန်မာအသံ (Thiha ယောက်ျားသံ / Nilar မိန်းမသံ) နဲ့ ထုတ်တယ်။ "Short pauses" ဖွင့်ထားရင် Edge ထည့်တတ်တဲ့ အသံတိတ်ကို ဖြတ်လို့ စာကြောင်းကြားမှာ ~၀.၂၅ စက္ကန့်ပဲ နားတယ်။
-6. **Full Movie Dub** — မူရင်း movie ရဲ့ scene/frame အားလုံးကို မဖယ်ဘဲ ထိန်းထားတယ်။ စကားပြောခန်းတစ်ခန်းချင်းမှာ မြန်မာအသံကြာချိန်နဲ့ကိုက်အောင် အဲဒီခန်းကိုပဲ အနည်းငယ်မြန်/နှေးလုပ်ပြီး မူရင်းစကားသံကို လျှော့ထားတယ်။
-7. **ဖြည့်စွက်** — Blur box (မူရင်း watermark/စာတန်းဖုံးဖို့)၊ Title၊ Logo၊ Extra text၊ Zoom၊ Flip တွေကို preview ပေါ်မှာ နေရာချပြီး ထည့်လို့ရတယ်။ Video အချိုး (**16:9 / 9:16 / 1:1 / Original**) ကိုလည်း ရွေးလို့ရတယ်။
+6. **ဖြည့်စွက်** — Blur box (မူရင်း watermark/စာတန်းဖုံးဖို့)၊ Title၊ Logo၊ Extra text၊ Zoom၊ Flip တွေကို preview ပေါ်မှာ နေရာချပြီး ထည့်လို့ရတယ်။ Video အချိုး (**16:9 / 9:16 / 1:1 / Original**) ကိုလည်း ရွေးလို့ရတယ်။
 
-ထွက်လာတဲ့ video မှာ **မူရင်း movie ပုံရိပ်တစ်ခုလုံး** ပါတယ်။ Dialogue အချိန်မှာ မြန်မာအသံက အစားထိုးဝင်ပြီး dialogue မရှိတဲ့အချိန်မှာ မူရင်း music / sound effects တွေ ဆက်ကြားရပါတယ်။
+ထွက်လာတဲ့ video မှာ Smart Sync ဖြင့် အချိန်ညှိထားသော video အပိုင်းများနှင့် မြန်မာ narration ပါဝင်ပြီး dialogue အချိန်များကို timestamp အတိုင်း ချိန်ညှိထားပါတယ်။
 
 ## လိုအပ်တာ
 
@@ -134,16 +133,6 @@ Stream Copy က keyframe မကိုက်တဲ့အခါ အချိန်
 
 Title / Logo / စာ / စာတန်း အရွယ်တွေကို frame နဲ့ အချိုးကျ လျှော့ပေးလို့ ဘယ် quality မှာမဆို ပုံစံတူပါတယ်။ Quality ပြောင်းရင် video
 အပိုင်းတွေပဲ ပြန်လုပ်ပြီး ဘာသာပြန်တာ / အသံ ပြန်မလုပ်ပါ။ Splitter tab မှာလည်း Quality ရွေးလို့ရပါတယ်။
-
-## Full Movie Dub ဘယ်လိုအလုပ်လုပ်လဲ
-
-- မူရင်း video stream ကို scene အဖြစ် မဖယ်ရှားပါ။ မူရင်း movie ရဲ့ ပထမ frame ကနေ နောက်ဆုံး frame အထိ visual story အားလုံးကို ဆက်ထားပါတယ်။
-- Whisper ရဲ့ မူရင်း speech timestamps ကို အခြေခံပြီး မြန်မာ TTS ကြာချိန်ကို တိုင်းပါတယ်။ TTS ပိုရှည်ရင် အဲဒီ dialogue window ကိုပဲ နှေးပေးပြီး ပိုတိုရင် အဲဒီ window ကိုပဲ မြန်ပေးပါတယ်။
-- Dialogue မဟုတ်တဲ့ gap/scene တွေကို မူရင်း speed နဲ့ ဆက်ထားပါတယ်။ ဒါကြောင့် movie တစ်ခုလုံး မဖြတ်ဘဲ စကားပြောခန်းမှာပဲ အသံနဲ့ရုပ် ပိုကိုက်ပါတယ်။
-- မြန်မာအသံဝင်နေတဲ့ dialogue window အတွင်း မူရင်း audio ကို mute/duck လုပ်ပြီး dialogue မရှိတဲ့အချိန်မှာ မူရင်း background music နှင့် sound effects ကို ဆက်ထားပါတယ်။
-- ထို့ကြောင့် movie scene တွေ မဖြတ်သွားဘဲ မူရင်းဇာတ်လမ်း flow အတိုင်း ကြည့်ရပြီး စကားပြောနေရာမှာ မြန်မာလို ကြားရပါတယ်။
-
-`full_movie_dub` ကို `false` ထားလျှင် အောက်က legacy Smart Sync mode ကို ပြန်သုံးနိုင်ပါတယ်။
 
 ## Legacy Smart Sync ဘယ်လိုအလုပ်လုပ်လဲ
 

@@ -63,7 +63,6 @@ def main() -> int:
             output_ratio=str(cfg.get("output_ratio", "16:9")),
             frame_fill=str(cfg.get("frame_fill", "blur")),
             video_quality=str(cfg.get("video_quality", "1080")),
-            full_movie_dub=bool(cfg.get("full_movie_dub", True)),
             overlays=cfg.get("overlays") or {},
             log=log,
             progress=progress,

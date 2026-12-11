@@ -1311,6 +1311,15 @@ def apply_production_overlays(
     if not boxes and not title_text and not extra_text and not subtitle_track and not (logo_file and logo_file.is_file()):
         return input_video
 
+    # Some Windows QSV builds report success for this graph but mishandle the
+    # software alpha/blur compositing result, leaving the burned-in subtitle
+    # and blur visually absent. Keep QSV for the expensive Hybrid Sync render,
+    # but use the reliable software encoder for this final compositing pass.
+    overlay_encoder = encoder
+    if encoder == "h264_qsv" and (boxes or subtitle_track):
+        overlay_encoder = "libx264"
+        log("⚠️ QSV alpha/blur overlay compatibility workaround — overlay pass uses libx264; Hybrid render remains QSV")
+
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(input_video)]
     input_index = 1
     title_file: Path | None = None
@@ -1422,7 +1431,7 @@ def apply_production_overlays(
                      "eof_action=repeat:format=auto[vsubtitle]")
         current = "[vsubtitle]"
     graph.append(f"{current}format=yuv420p[vout]")
-    cmd += ["-filter_complex", ";".join(graph), "-map", "[vout]", "-an"] + _encoder_args(encoder, quality) + ["-progress", "pipe:1", "-nostats", "-movflags", "+faststart", str(output_video)]
+    cmd += ["-filter_complex", ";".join(graph), "-map", "[vout]", "-an"] + _encoder_args(overlay_encoder, quality) + ["-progress", "pipe:1", "-nostats", "-movflags", "+faststart", str(output_video)]
 
     # Stream FFmpeg's machine-readable progress so long blur/overlay renders are
     # visible in the app log instead of appearing frozen until subprocess.run ends.
@@ -1483,9 +1492,9 @@ def apply_production_overlays(
             log(f"❌ Overlay render process failed | exit={return_code} | elapsed={elapsed:.1f}s | encoder={run_encoder}")
         return return_code, stderr_text
 
-    return_code, stderr_text = run_overlay_with_progress(cmd, encoder)
-    if return_code != 0 and encoder in _HARDWARE_ENCODERS:
-        log(f"⚠️ Overlay {encoder} failed — libx264 CPU fallback")
+    return_code, stderr_text = run_overlay_with_progress(cmd, overlay_encoder)
+    if return_code != 0 and overlay_encoder in _HARDWARE_ENCODERS:
+        log(f"⚠️ Overlay {overlay_encoder} failed — libx264 CPU fallback")
         cmd2 = cmd[:]
         # Rebuild tail safely rather than trying to mutate codec options in-place.
         map_pos = cmd2.index("-map")

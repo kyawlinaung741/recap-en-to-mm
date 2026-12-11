@@ -64,6 +64,16 @@ def _tool_path(cfg: dict, name: str) -> str:
     return name
 
 
+def _tool_version(path: str) -> str:
+    """Return the first version line so the Run Log identifies the actual binary in use."""
+    try:
+        result = subprocess.run([path, "-hide_banner", "-version"], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=10)
+        return (result.stdout or result.stderr).splitlines()[0].strip()
+    except Exception as exc:
+        return f"version check failed: {exc}"
+
+
 def load_config() -> dict:
     try:
         return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
@@ -1445,6 +1455,10 @@ class App(tk.Tk):
         # Capture every Tk variable on the GUI thread; worker thread uses plain data only.
         ffmpeg = _tool_path(self.cfg, "ffmpeg")
         ffprobe = _tool_path(self.cfg, "ffprobe")
+        self._log(f"🛠️ FFmpeg selected: {Path(ffmpeg).resolve()}")
+        self._log(f"   {_tool_version(ffmpeg)}")
+        self._log(f"🔎 FFprobe selected: {Path(ffprobe).resolve()}")
+        self._log(f"   {_tool_version(ffprobe)}")
         cfg_values = {
             "translation_batch_max_items": int(self.cfg.get("translation_batch_max_items", 40)),
             "story_context_batch_max_items": int(self.cfg.get("story_context_batch_max_items", 80)),

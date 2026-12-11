@@ -381,6 +381,14 @@ def split_video(source: str | Path, settings: dict[str, Any], *, ffmpeg: str, ff
     Parts already made with the same settings are kept (a stopped run goes on where it stopped).
     """
     source = Path(source).resolve()
+    try:
+        version_probe = subprocess.run([ffmpeg, "-hide_banner", "-version"], capture_output=True, text=True,
+                                       encoding="utf-8", errors="replace", timeout=10)
+        ffmpeg_version = (version_probe.stdout or version_probe.stderr).splitlines()[0].strip()
+    except Exception as exc:
+        ffmpeg_version = f"version check failed: {exc}"
+    log(f"🛠️ Splitter FFmpeg: {Path(ffmpeg).resolve()} · {ffmpeg_version}")
+    log(f"🔎 Splitter FFprobe: {Path(ffprobe).resolve()}")
     duration = probe_duration(ffprobe, source)
     sw, sh = probe_video_size(ffprobe, source)
     has_audio = _has_audio(ffprobe, source)

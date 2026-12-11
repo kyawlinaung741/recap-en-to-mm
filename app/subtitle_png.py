@@ -110,7 +110,10 @@ def write_timeline(cues: list[dict], blank: Path, path: Path, duration: float) -
     def add(png: Path, seconds: float):
         if seconds <= 0:
             return
-        name = png.name.replace("'", "'\\''")
+        # FFmpeg's concat demuxer may resolve relative entries against its
+        # process working directory on Windows. Use the actual generated PNG
+        # path so a valid subtitle asset can never become an empty stream.
+        name = str(png.resolve()).replace("\\", "/").replace("'", "'\\''")
         lines.extend([f"file '{name}'", "option framerate 1000", f"duration {seconds:.6f}"])
 
     cursor = 0.
@@ -123,7 +126,8 @@ def write_timeline(cues: list[dict], blank: Path, path: Path, duration: float) -
         add(Path(cue["png"]), end - start)
         cursor = end
     add(blank, duration - cursor)
-    lines.extend([f"file '{blank.name}'", "option framerate 1000"])
+    blank_name = str(blank.resolve()).replace("\\", "/").replace("'", "'\\''")
+    lines.extend([f"file '{blank_name}'", "option framerate 1000"])
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 

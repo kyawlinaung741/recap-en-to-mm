@@ -1333,11 +1333,13 @@ def apply_production_overlays(
     # Some Windows QSV builds report success for this graph but mishandle the
     # software alpha/blur compositing result, leaving the burned-in subtitle
     # and blur visually absent. Keep QSV for the expensive Hybrid Sync render,
-    # but use the reliable software encoder for this final compositing pass.
+    # but use NVIDIA NVENC for this final compositing pass. If NVENC is not
+    # usable on the machine, the existing hardware-to-libx264 fallback below
+    # still preserves correctness.
     overlay_encoder = encoder
     if encoder == "h264_qsv" and (boxes or subtitle_track):
-        overlay_encoder = "libx264"
-        log("⚠️ QSV alpha/blur overlay compatibility workaround — overlay pass uses libx264; Hybrid render remains QSV")
+        overlay_encoder = "h264_nvenc"
+        log("⚠️ QSV alpha/blur overlay compatibility workaround — overlay pass uses h264_nvenc; Hybrid render remains QSV")
 
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(input_video)]
     input_index = 1

@@ -1158,7 +1158,10 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                            audio_output: Path, encoder: str = "libx264",
                            quality: str = "1080", original_audio_duck_percent: int = 18,
                            tts_volume_percent: int = 100,
-                           bgm_volume_percent: int = 100) -> None:
+                           bgm_volume_percent: int = 100,
+                           layout: dict[str, Any] | None = None,
+                           mirror_video: bool = True,
+                           zoom_factor: float = 1.05) -> None:
     """Retime only speech windows and preserve every non-speech scene.
 
     Each dialogue window is stretched/compressed to the generated Myanmar TTS
@@ -1219,7 +1222,14 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
     audio_labels = "".join(f"[a{i}]" for i in range(part_index) if any(f"[a{i}]" in x for x in audio_parts))
     video_count = sum(1 for x in video_parts if "[v" in x)
     audio_count = sum(1 for x in audio_parts if "[a" in x)
-    graph.append(video_labels + f"concat=n={video_count}:v=1:a=0[vout]")
+    # Hybrid used to concatenate the source-sized clips directly.  The
+    # normal Smart Sync path applies the chosen output ratio/fill/mirror/zoom
+    # while rendering each segment, but Hybrid skipped that step.  As a result
+    # the later overlay pass received a source-sized frame while subtitle and
+    # blur coordinates were calculated for the selected output canvas.
+    graph.append(video_labels + f"concat=n={video_count}:v=1:a=0[vhybrid]")
+    visual, _ = _visual_filters(mirror_video, zoom_factor, layout)
+    graph.append(f"[vhybrid]{visual}[vout]")
     graph.append(audio_labels + f"concat=n={audio_count}:v=0:a=1[base]")
     _build_hybrid_tts_timeline(ffmpeg, timeline, tts_timeline, work_dir)
     inputs += ["-i", str(tts_timeline)]
@@ -1964,6 +1974,9 @@ class EdgeSmartSync:
                 original_audio_duck_percent=self.original_audio_duck_percent,
                 tts_volume_percent=int(getattr(self, "voice_volume_percent", 150) or 150),
                 bgm_volume_percent=bgm_percent,
+                layout=layout,
+                mirror_video=self.mirror_video,
+                zoom_factor=self.zoom_factor,
             )
         else:
             self.log("🔗 Timestamp audio parts concat...")

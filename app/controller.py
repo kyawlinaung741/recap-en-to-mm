@@ -179,6 +179,7 @@ class App(tk.Tk):
         self.mirror_video = tk.BooleanVar(value=bool(self.cfg.get("mirror_video", True)))
         self.voice_volume = tk.IntVar(value=int(self.cfg.get("voice_volume_percent", 100) or 100))
         self.short_pauses = tk.BooleanVar(value=bool(self.cfg.get("short_pauses", True)))
+        self.full_movie_dub = tk.BooleanVar(value=bool(self.cfg.get("full_movie_dub", True)))
         self.zoom_factor = tk.DoubleVar(value=float(self.cfg.get("zoom_factor", 1.05)))
         saved_ratio = str(self.cfg.get("output_ratio") or "16:9")
         self.output_ratio = tk.StringVar(value=saved_ratio if saved_ratio in OUTPUT_RATIOS else "16:9")
@@ -287,7 +288,7 @@ class App(tk.Tk):
         header = tk.Frame(outer, bg=BG)
         header.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         tk.Label(header, text="Recap Production", bg=BG, fg=FG, font=("Segoe UI Semibold", 15)).pack(side="left")
-        tk.Label(header, text="Any language → Myanmar  |  Whisper + Gemini  |  Edge TTS",
+        tk.Label(header, text="Any language → Myanmar  |  Full Movie Dub  |  Whisper + Gemini  |  Edge TTS",
                  bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(14, 0), pady=(5, 0))
 
         source_bar = ttk.Frame(outer)
@@ -346,6 +347,9 @@ class App(tk.Tk):
         ttk.Label(source_box, text="Output").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=3)
         ttk.Label(source_box, text="Myanmar  ·  Narrator only  ·  Edge / Gemini TTS").grid(
             row=2, column=1, columnspan=2, sticky="w", pady=3)
+        ttk.Checkbutton(source_box, text="Full Movie Dub / Hybrid Sync",
+                        variable=self.full_movie_dub).grid(row=3, column=0, columnspan=2, sticky="w", pady=(5, 3))
+        hint(3, "ဖွင့်ထားရင် movie scene အားလုံးကို ထိန်းပြီး dialogue အခန်းမှာပဲ video speed/slow လုပ်မယ်")
 
         self.edge_voice_label = ttk.Label(source_box, text="Narrator Voice")
         self.edge_voice_label.grid(row=11, column=0, sticky="w", padx=(0, 8), pady=3)
@@ -1258,6 +1262,7 @@ class App(tk.Tk):
         self.cfg["mirror_video"] = bool(settings["mirror_video"])
         self.cfg["voice_volume_percent"] = int(settings.get("voice_volume_percent", 100))
         self.cfg["short_pauses"] = bool(settings.get("short_pauses", True))
+        self.cfg["full_movie_dub"] = bool(settings.get("full_movie_dub", True))
         self.cfg["output_ratio"] = settings["output_ratio"]
         self.cfg["video_quality"] = settings["video_quality"]
         self.cfg["frame_fill"] = settings["frame_fill"]
@@ -1347,6 +1352,7 @@ class App(tk.Tk):
             "mirror_video": bool(self.mirror_video.get()),
             "voice_volume_percent": int(self.voice_volume.get()),
             "short_pauses": bool(self.short_pauses.get()),
+            "full_movie_dub": bool(self.full_movie_dub.get()),
             "output_ratio": self.output_ratio.get() if self.output_ratio.get() in OUTPUT_RATIOS else "16:9",
             "video_quality": self._quality_code(),
             "frame_fill": self._fill_code() if self._fill_code() in FRAME_FILLS else "blur",
@@ -1441,7 +1447,7 @@ class App(tk.Tk):
         self.progress["value"] = 0
         self.status.set("STARTING")
         self.stage.set("Preparing")
-        self._log(f"📦 {self.source_language.get()} → Myanmar · Smart Sync · Edge TTS")
+        self._log(f"📦 {self.source_language.get()} → Myanmar · Full Movie Dub · Edge TTS · original picture timeline preserved")
         self._log(f"📁 App root: {ROOT_DIR}")
         if batch:
             self._log(f"📂 Folder batch: {len(batch)} video(s) — one at a time")
@@ -1614,6 +1620,7 @@ class App(tk.Tk):
             "output_ratio": settings.get("output_ratio", "16:9"),
             "video_quality": settings.get("video_quality", "1080"),
             "frame_fill": settings.get("frame_fill", "blur"),
+            "full_movie_dub": bool(settings.get("full_movie_dub", True)),
             "gemini_env_path": settings.get("gemini_env_path", ""),
             "gemini_direction": settings.get("gemini_direction", ""),
             "stop_file": str(stop_file),

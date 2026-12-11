@@ -1350,7 +1350,13 @@ def apply_production_overlays(
         input_index += 1
 
     graph: list[str] = []
-    current = "[0:v]"
+    # Hybrid Full Movie Sync is assembled by concatenating many CFR parts. A
+    # few FFmpeg builds preserve a non-zero/edited start PTS from that concat
+    # output. Reset the production pass to the same zero-based clock used by
+    # the subtitle FFconcat timeline; otherwise timed PNG overlays can land
+    # outside the video timeline, making blur and subtitles appear skipped.
+    graph.append("[0:v]setpts=PTS-STARTPTS[vbase]")
+    current = "[vbase]"
     blur_strength = max(4, min(40, int(overlays.get("blur_strength", 18))))
     for i, b in enumerate(boxes):
         x = min(fw - 8, int(round(_clamp01(b.get("x")) * fw)))

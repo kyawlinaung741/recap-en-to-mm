@@ -15,6 +15,7 @@ if str(APP) not in sys.path:
 
 import core  # noqa: E402
 import preview_tools  # noqa: E402
+import subtitle_png  # noqa: E402
 
 FFMPEG, FFPROBE = shutil.which("ffmpeg"), shutil.which("ffprobe")
 
@@ -98,6 +99,41 @@ class RenderTests(unittest.TestCase):
              "logo_position": [0.8, 0.05], "logo_width_fraction": 0.16},
             "libx264", self.dir, frame_size=(1080, 1920))
         self.assertEqual(self._size_and_frames(out)[:2], (1080, 1920))
+
+    def test_hybrid_full_movie_keeps_blur_and_subtitle_overlays(self):
+        movie = self.dir / "hybrid_source_with_audio.mp4"
+        speech = self.dir / "hybrid_speech.wav"
+        hybrid = self.dir / "hybrid_sync_noaudio.mp4"
+        out = self.dir / "hybrid_sync_decorated.mp4"
+        subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                        "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30:duration=4",
+                        "-f", "lavfi", "-i", "sine=frequency=220:duration=4",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(movie)], check=True)
+        subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                        "-f", "lavfi", "-i", "sine=frequency=440:duration=1.5",
+                        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(speech)], check=True)
+        timing = [{"source_start": 1.0, "source_end": 2.5, "audio_duration": 1.5,
+                   "audio_file": str(speech), "video_start": 1.0, "video_end": 2.5}]
+        core.render_full_movie_sync(FFMPEG, FFPROBE, movie, timing, hybrid,
+                                    self.dir / "hybrid_voice.wav", encoder="libx264")
+        track = subtitle_png.prepare([{"start": 1.0, "end": 2.5, "text": "HYBRID TEST"}],
+                                     {"size": 28}, (640, 360), self.dir / "hybrid_subtitles", 4.0,
+                                     log=lambda _msg: None)
+        core.apply_production_overlays(
+            FFMPEG, hybrid, out,
+            {"_subtitle_png_track": track,
+             "blur_boxes": [{"x": 0.05, "y": 0.05, "w": 0.25, "h": 0.25}]},
+            "libx264", self.dir, frame_size=(640, 360))
+
+        def frame(path: Path, second: float) -> bytes:
+            return subprocess.run([FFMPEG, "-v", "error", "-ss", str(second), "-i", str(path),
+                                   "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+                                  check=True, capture_output=True).stdout
+
+        before, after = frame(hybrid, 0.5), frame(out, 0.5)
+        self.assertGreater(sum(abs(a - b) for a, b in zip(before, after)) / len(before), 1.0)
+        before, after = frame(hybrid, 1.5), frame(out, 1.5)
+        self.assertGreater(sum(abs(a - b) for a, b in zip(before, after)) / len(before), 3.0)
 
     def test_preview_frame_matches_the_ratio(self):
         out = self.dir / "preview.png"

@@ -77,6 +77,43 @@ class LongVideoSyncTests(unittest.TestCase):
                 stage="test",
             )
 
+    def test_frame_clock_alignment_allows_small_overlay_rounding_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "voice.wav"
+            output = Path(td) / "voice_frame_aligned.wav"
+            with wave.open(str(source), "wb") as writer:
+                writer.setnchannels(2)
+                writer.setsampwidth(2)
+                writer.setframerate(48000)
+                writer.writeframes(b"\x00\x00\x00\x00" * int(371.354562 * 48000))
+
+            calls = []
+
+            def fake_run(cmd, **_kwargs):
+                calls.append(cmd)
+                with wave.open(str(output), "wb") as writer:
+                    writer.setnchannels(2)
+                    writer.setsampwidth(2)
+                    writer.setframerate(48000)
+                    writer.writeframes(b"\x00\x00\x00\x00" * int(round(371.4 * 48000)))
+                return SimpleNamespace(returncode=0, stderr="")
+
+            with mock.patch.object(core.subprocess, "run", side_effect=fake_run):
+                aligned, old, new = core.align_audio_to_video_clock(
+                    "ffmpeg", "ffprobe", source, output, 371.4,
+                    max_adjustment=2.0 / 30.0 + 1.0 / 48000.0,
+                )
+            self.assertEqual(aligned, output)
+            self.assertAlmostEqual(old, 371.354562, places=4)
+            self.assertAlmostEqual(new, 371.4, places=3)
+            self.assertIn("apad,atrim=duration=371.400000", " ".join(calls[0]))
+
+            with self.assertRaisesRegex(RuntimeError, "too large to normalize"):
+                core.align_audio_to_video_clock(
+                    "ffmpeg", "ffprobe", source, output, 371.4,
+                    max_adjustment=0.01,
+                )
+
     def test_final_mp4_stream_audit_reads_video_and_audio_separately(self):
         payload = {
             "streams": [

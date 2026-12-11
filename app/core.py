@@ -525,6 +525,50 @@ def concat_audio(ffmpeg: str, parts: list[Path], output: Path, work_dir: Path) -
         raise RuntimeError(f"Audio concat failed:\n{result.stderr[-4000:]}")
 
 
+def align_audio_to_video_clock(
+    ffmpeg: str,
+    ffprobe: str,
+    source: Path,
+    output: Path,
+    target_duration: float,
+    *,
+    max_adjustment: float,
+) -> tuple[Path, float, float]:
+    """Align a near-equal WAV duration to the final CFR video clock.
+
+    Overlay re-encoding (especially QSV) can round a frame-locked video up by
+    an extra frame. Only a bounded, frame-clock-sized difference is corrected:
+    audio is padded with silence when the video is longer, or trimmed when it
+    is shorter. A real accumulated drift is rejected instead of hidden.
+    Returns (output_path, old_duration, new_duration).
+    """
+    target = max(0.08, float(target_duration))
+    current = probe_wav_duration(ffprobe, source)
+    difference = target - current
+    if abs(difference) > float(max_adjustment):
+        raise RuntimeError(
+            f"Audio/video clock difference is too large to normalize: "
+            f"video={target:.6f}s, audio={current:.6f}s, diff={difference:+.6f}s, "
+            f"allowed adjustment={float(max_adjustment):.6f}s."
+        )
+    if abs(difference) <= 1.0 / 48000.0:
+        return source, current, current
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.unlink(missing_ok=True)
+    cmd = [
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
+        "-af", f"apad,atrim=duration={target:.6f},asetpts=PTS-STARTPTS",
+        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output),
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode != 0 or not output.is_file():
+        output.unlink(missing_ok=True)
+        raise RuntimeError(f"Audio/video clock alignment failed:\n{result.stderr[-3000:]}")
+    aligned = probe_wav_duration(ffprobe, output)
+    return output, current, aligned
+
+
 def _sync_filter(
     source_duration: float,
     target_duration: float,
@@ -1880,6 +1924,22 @@ class EdgeSmartSync:
         # Pre-mux gate: do not let -shortest silently hide a long-video timing error.
         pre_mux_video = probe_duration(self.ffprobe, video_for_mux)
         pre_mux_audio = probe_wav_duration(self.ffprobe, paths.voice)
+        mux_audio_path = paths.voice
+        frame_clock_adjustment = (2.0 / 30.0) + (1.0 / 48000.0)
+        if abs(pre_mux_video - pre_mux_audio) > (1.0 / 30.0 + 1.0 / 48000.0):
+            # A production overlay may add one extra CFR frame while converting
+            # the already frame-locked video. Normalize only this small,
+            # bounded quantization error; never mask genuine long-video drift.
+            mux_audio_path, old_audio, aligned_audio = align_audio_to_video_clock(
+                self.ffmpeg, self.ffprobe, paths.voice,
+                paths.work / "voice_frame_aligned.wav", pre_mux_video,
+                max_adjustment=frame_clock_adjustment,
+            )
+            pre_mux_audio = aligned_audio
+            self.log(
+                f"🧭 Frame-clock audio alignment: {old_audio:.6f}s → {aligned_audio:.6f}s "
+                f"for picture={pre_mux_video:.6f}s"
+            )
         pre_diff = assert_duration_sync(
             pre_mux_video, pre_mux_audio, tolerance=(1.0 / 30.0 + 1.0 / 48000.0),
             stage="Pre-mux 30fps timeline",
@@ -1892,7 +1952,7 @@ class EdgeSmartSync:
         volume_percent = int(getattr(self, "voice_volume_percent", 100) or 100)
         if volume_percent != 100:
             self.log(f"🔊 Voice volume {volume_percent}% applied at final mux (limiter on)")
-        mux_audio(self.ffmpeg, video_for_mux, paths.voice, paths.final, volume_percent)
+        mux_audio(self.ffmpeg, video_for_mux, mux_audio_path, paths.final, volume_percent)
         try:
             stream_durations = probe_stream_durations(self.ffprobe, paths.final)
             final_diff = assert_duration_sync(

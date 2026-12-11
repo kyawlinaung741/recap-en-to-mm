@@ -1084,7 +1084,7 @@ def mix_full_movie_dub(ffmpeg: str, ffprobe: str, source_video: Path,
 def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                            timing: list[dict[str, Any]], video_output: Path,
                            audio_output: Path, encoder: str = "libx264",
-                           quality: str = "1080") -> None:
+                           quality: str = "1080", log: LogFn = _noop) -> None:
     """Retime speech windows while preserving every non-speech scene.
 
     This intentionally renders one short video/audio part at a time and then
@@ -1097,6 +1097,21 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
         raise ValueError("Hybrid Full Movie Sync requires translated segments")
     source_duration = probe_duration(ffprobe, source)
     timing = sorted(timing, key=lambda row: float(row.get("source_start", row.get("video_start", 0.0))))
+    total_parts = 0
+    count_cursor = 0.0
+    for item in timing:
+        count_start = max(count_cursor, float(item.get("source_start", item.get("video_start", 0.0))))
+        count_end = min(source_duration, float(item.get("source_end", item.get("video_end", count_start))))
+        if count_end <= count_start + 0.01:
+            continue
+        if count_start > count_cursor + 0.01:
+            total_parts += 1
+        total_parts += 1
+        count_cursor = count_end
+    if count_cursor < source_duration - 0.01:
+        total_parts += 1
+    total_parts = max(1, total_parts)
+    log(f"🔄 Hybrid render queued: {total_parts} video parts + audio parts")
     work_dir = video_output.parent / (video_output.stem + "_parts")
     if work_dir.exists():
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -1116,6 +1131,8 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
         output = work_dir / f"part_{index:06d}_video.mp4"
         source_duration_part = max(0.02, float(duration))
         factor = max(0.01, float(target) / source_duration_part)
+        percent = min(100, round(index * 100 / total_parts))
+        log(f"🎞️ Hybrid part {index + 1}/{total_parts} ({percent}% complete) — source {start:.2f}s + {duration:.2f}s → {target:.2f}s")
         if abs(factor - 1.0) < 1e-7:
             vf = "setpts=PTS-STARTPTS"
         else:
@@ -1164,9 +1181,11 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
 
         joined_video = work_dir / "joined_video.mp4"
         joined_audio = work_dir / "joined_audio.wav"
+        log(f"🔗 Hybrid parts rendered: {len(video_parts)}/{total_parts} — concatenating video and audio...")
         concat_video_parts(ffmpeg, video_parts, joined_video, work_dir)
         concat_audio(ffmpeg, audio_parts, joined_audio, work_dir)
         mux_audio(ffmpeg, joined_video, joined_audio, video_output)
+        log("✅ Hybrid Full Movie Sync parts joined successfully")
         extract = subprocess.run(
             [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(video_output),
              "-map", "0:a:0", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(audio_output)],
@@ -1883,6 +1902,7 @@ class EdgeSmartSync:
             render_full_movie_sync(
                 self.ffmpeg, self.ffprobe, source, timing, paths.synced_video_noaudio,
                 paths.voice, encoder=encoder, quality=self.video_quality,
+                log=self.log,
             )
         else:
             self.log("🔗 Timestamp audio parts concat...")

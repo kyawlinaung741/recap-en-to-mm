@@ -985,15 +985,22 @@ def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path, volume_percen
 
 def normalize_hybrid_overlay_input(
     ffmpeg: str, input_video: Path, output_video: Path, encoder: str,
-    quality: str, log: LogFn = _noop,
+    quality: str, log: LogFn = _noop, layout: dict[str, Any] | None = None,
+    mirror_video: bool = True, zoom_factor: float = 1.05,
 ) -> Path:
     """Make a clean CFR intermediate for the optional Hybrid overlay flow."""
     output_video.unlink(missing_ok=True)
     pixel_format = "nv12" if encoder == "h264_qsv" else "yuv420p"
-    log("🔧 Hybrid Compatibility Overlay — normalizing video to zero-based CFR 30 FPS")
+    # Hybrid assembles source-sized clips.  Production overlays, however, use
+    # coordinates from the user-selected output canvas.  Apply the same frame
+    # layout as standard Smart Sync here, before subtitle PNGs and blur boxes
+    # are composited, so both paths use identical dimensions and positions.
+    visual, _ = _visual_filters(mirror_video, zoom_factor, layout)
+    graph = f"[0:v]setpts=PTS-STARTPTS,fps=30,{visual},format={pixel_format}[vout]"
+    log("🔧 Hybrid Overlay Input — applying output canvas + zero-based CFR 30 FPS")
     cmd = [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(input_video),
-        "-an", "-vf", f"setpts=PTS-STARTPTS,fps=30,format={pixel_format}",
+        "-an", "-filter_complex", graph, "-map", "[vout]",
         *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
         "-video_track_timescale", "30000", "-movflags", "+faststart", str(output_video),
     ]
@@ -1975,10 +1982,11 @@ class EdgeSmartSync:
             overlay_mode = ("compatibility" if self.full_movie_dub else "standard") if requested_mode == "auto" else requested_mode
             self.log(f"🎨 Production overlay pass — mode={overlay_mode} | Blur / Title PNG / Logo...")
             overlay_input = paths.synced_video_noaudio
-            if self.full_movie_dub and overlay_mode == "compatibility":
+            if self.full_movie_dub:
                 overlay_input = normalize_hybrid_overlay_input(
                     self.ffmpeg, overlay_input, paths.work / "hybrid_overlay_cfr30.mp4",
-                    encoder, self.video_quality, self.log,
+                    encoder, self.video_quality, self.log, layout=layout,
+                    mirror_video=self.mirror_video, zoom_factor=self.zoom_factor,
                 )
             video_for_mux = apply_production_overlays(
                 self.ffmpeg, overlay_input, paths.decorated_video_noaudio,

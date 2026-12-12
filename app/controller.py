@@ -178,6 +178,7 @@ class App(tk.Tk):
         self.max_slow = tk.StringVar(value=str(self.cfg.get("max_video_slow", 1.35)))
         self.mirror_video = tk.BooleanVar(value=bool(self.cfg.get("mirror_video", True)))
         self.voice_volume = tk.IntVar(value=int(self.cfg.get("voice_volume_percent", 100) or 100))
+        self.pitch_hz = tk.IntVar(value=int(str(self.cfg.get("edge_tts_pitch", "+0Hz")).replace("Hz", "").replace("+", "") or 0))
         self.short_pauses = tk.BooleanVar(value=bool(self.cfg.get("short_pauses", True)))
         self.full_movie_dub = tk.BooleanVar(value=bool(self.cfg.get("full_movie_dub", True)))
         saved_overlay_mode = str(self.cfg.get("hybrid_overlay_mode") or "auto").lower()
@@ -472,10 +473,22 @@ class App(tk.Tk):
         self.voice_volume_label = ttk.Label(volume_frame, text="", width=13, anchor="e")
         self.voice_volume_label.grid(row=0, column=2, padx=(8, 0))
         self._voice_volume_changed(self.voice_volume.get())
+
+        # Edge TTS pitch control directly below Voice volume.
+        pitch_frame = ttk.Frame(self.zoom_slider.master)
+        pitch_frame.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(4, 0))
+        pitch_frame.columnconfigure(1, weight=1)
+        ttk.Label(pitch_frame, text="Pitch", width=9).grid(row=0, column=0, sticky="w")
+        ttk.Scale(pitch_frame, from_=-50, to=50, orient="horizontal", variable=self.pitch_hz,
+                  command=self._pitch_changed).grid(row=0, column=1, sticky="ew")
+        self.pitch_value_label = ttk.Label(pitch_frame, text="", width=13, anchor="e")
+        self.pitch_value_label.grid(row=0, column=2, padx=(8, 0))
+        self._pitch_changed(self.pitch_hz.get())
+
         ttk.Checkbutton(self.zoom_slider.master, text="Short pauses (~0.25 s between lines)",
-                        variable=self.short_pauses).grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+                        variable=self.short_pauses).grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
         frame_row = ttk.Frame(self.zoom_slider.master)
-        frame_row.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        frame_row.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(8, 0))
         frame_row.columnconfigure(3, weight=1)
         ttk.Label(frame_row, text="Ratio", width=9).grid(row=0, column=0, sticky="w")
         ratio_combo = ttk.Combobox(frame_row, textvariable=self.output_ratio, values=OUTPUT_RATIOS, state="readonly", width=9)
@@ -643,6 +656,13 @@ class App(tk.Tk):
         percent = int(round(float(value) / 5.0) * 5)  # 5% steps
         self.voice_volume.set(percent)
         self.voice_volume_label.configure(text=f"{percent}% ({20 * math.log10(percent / 100.0):+.1f}dB)")
+
+    def _pitch_changed(self, value) -> None:
+        hz = int(round(float(value)))
+        self.pitch_hz.set(hz)
+        self.pitch_value_label.configure(text=f"{hz:+d} Hz")
+        self.cfg["edge_tts_pitch"] = f"{hz:+d}Hz"
+        save_config(self.cfg)
 
     def _mirror_changed(self) -> None:
         # Persist right away so the choice survives a restart even before START.
@@ -1270,6 +1290,7 @@ class App(tk.Tk):
         self.cfg["zoom_factor"] = settings["zoom_factor"]
         self.cfg["mirror_video"] = bool(settings["mirror_video"])
         self.cfg["voice_volume_percent"] = int(settings.get("voice_volume_percent", 100))
+        self.cfg["edge_tts_pitch"] = str(settings.get("edge_tts_pitch", "+0Hz"))
         self.cfg["short_pauses"] = bool(settings.get("short_pauses", True))
         self.cfg["full_movie_dub"] = bool(settings.get("full_movie_dub", True))
         self.cfg["hybrid_overlay_mode"] = settings.get("hybrid_overlay_mode", "auto")
@@ -1350,7 +1371,7 @@ class App(tk.Tk):
             "source_title": self.source_title.get().strip() or source.stem,
             "edge_tts_voice": voice,
             "edge_tts_rate": _format_edge_rate(self.edge_rate_percent.get()),
-            "edge_tts_pitch": str(self.cfg.get("edge_tts_pitch", "+0Hz")),
+            "edge_tts_pitch": f"{int(self.pitch_hz.get()):+d}Hz",
             "gemini_env_path": str(gemini_env) if gemini_env is not None else "",
             "voice": voice,
             "gemini_direction": self.gemini_direction.get().strip(),

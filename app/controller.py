@@ -97,6 +97,18 @@ def _format_edge_rate(percent: object) -> str:
     return f"{value:+d}%"
 
 
+def _parse_edge_pitch_hz(value: object) -> int:
+    text = str(value or "+0Hz").strip()
+    match = re.fullmatch(r"([+-]?\d{1,3})Hz", text, flags=re.IGNORECASE)
+    hertz = int(match.group(1)) if match else 0
+    return max(-50, min(hertz, 50))
+
+
+def _format_edge_pitch(hertz: object) -> str:
+    value = max(-50, min(int(round(float(hertz))), 50))
+    return f"{value:+d}Hz"
+
+
 def _safe_name(text: str) -> str:
     text = re.sub(r"[^\w\-]+", "_", text, flags=re.UNICODE).strip("_")
     return text[:80] or "recap_test"
@@ -174,6 +186,7 @@ class App(tk.Tk):
         self._subtitle_scaled_key = None
         self._subtitle_photo = None
         self.edge_rate_percent = tk.DoubleVar(value=float(_parse_edge_rate_percent(self.cfg.get("edge_tts_rate", "+0%"))))
+        self.edge_pitch_hz = tk.DoubleVar(value=float(_parse_edge_pitch_hz(self.cfg.get("edge_tts_pitch", "+0Hz"))))
         self.max_speed = tk.StringVar(value=str(self.cfg.get("max_video_speed", 1.25)))
         self.max_slow = tk.StringVar(value=str(self.cfg.get("max_video_slow", 1.35)))
         self.mirror_video = tk.BooleanVar(value=bool(self.cfg.get("mirror_video", True)))
@@ -472,6 +485,13 @@ class App(tk.Tk):
         self.voice_volume_label = ttk.Label(volume_frame, text="", width=13, anchor="e")
         self.voice_volume_label.grid(row=0, column=2, padx=(8, 0))
         self._voice_volume_changed(self.voice_volume.get())
+        self._edge_pitch_scale_var = tk.DoubleVar(value=float(self.edge_pitch_hz.get()))
+        ttk.Label(volume_frame, text="Pitch", width=9).grid(row=1, column=0, sticky="w", pady=(5, 0))
+        ttk.Scale(volume_frame, from_=-50, to=50, orient="horizontal", variable=self._edge_pitch_scale_var,
+                  command=self._edge_pitch_changed).grid(row=1, column=1, sticky="ew", pady=(5, 0))
+        self.edge_pitch_label = ttk.Label(volume_frame, text="", width=13, anchor="e")
+        self.edge_pitch_label.grid(row=1, column=2, padx=(8, 0), pady=(5, 0))
+        self._edge_pitch_changed(self.edge_pitch_hz.get())
         ttk.Checkbutton(self.zoom_slider.master, text="Short pauses (~0.25 s between lines)",
                         variable=self.short_pauses).grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
         frame_row = ttk.Frame(self.zoom_slider.master)
@@ -643,6 +663,11 @@ class App(tk.Tk):
         percent = int(round(float(value) / 5.0) * 5)  # 5% steps
         self.voice_volume.set(percent)
         self.voice_volume_label.configure(text=f"{percent}% ({20 * math.log10(percent / 100.0):+.1f}dB)")
+
+    def _edge_pitch_changed(self, value) -> None:
+        hertz = int(round(float(value) / 5.0) * 5)  # 5 Hz steps
+        self.edge_pitch_hz.set(hertz)
+        self.edge_pitch_label.configure(text=_format_edge_pitch(hertz))
 
     def _mirror_changed(self) -> None:
         # Persist right away so the choice survives a restart even before START.
@@ -1266,6 +1291,7 @@ class App(tk.Tk):
         self.cfg["gemini_direction"] = settings["gemini_direction"]
         self.cfg["subtitles"] = settings["overlays"]["subtitles"]
         self.cfg["edge_tts_rate"] = settings["edge_tts_rate"]
+        self.cfg["edge_tts_pitch"] = settings["edge_tts_pitch"]
         # Engine settings stay fixed/hidden; only user-facing production values persist.
         self.cfg["zoom_factor"] = settings["zoom_factor"]
         self.cfg["mirror_video"] = bool(settings["mirror_video"])
@@ -1350,7 +1376,7 @@ class App(tk.Tk):
             "source_title": self.source_title.get().strip() or source.stem,
             "edge_tts_voice": voice,
             "edge_tts_rate": _format_edge_rate(self.edge_rate_percent.get()),
-            "edge_tts_pitch": str(self.cfg.get("edge_tts_pitch", "+0Hz")),
+            "edge_tts_pitch": _format_edge_pitch(self.edge_pitch_hz.get()),
             "gemini_env_path": str(gemini_env) if gemini_env is not None else "",
             "voice": voice,
             "gemini_direction": self.gemini_direction.get().strip(),

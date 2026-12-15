@@ -1148,6 +1148,8 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
     audio_parts: list[Path] = []
     cursor_source = 0.0
     part_index = 0
+    frames_done = 0
+    timeline_target = 0.0
 
     def run_checked(cmd: list[str], label: str, output: Path) -> None:
         result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -1155,7 +1157,7 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
             output.unlink(missing_ok=True)
             raise RuntimeError(f"Hybrid Full Movie Sync {label} failed:\n{result.stderr[-4000:]}")
 
-    def render_video_segment(start: float, duration: float, target: float, index: int) -> Path:
+    def render_video_segment(start: float, duration: float, target: float, index: int, frame_count: int) -> Path:
         output = work_dir / f"part_{index:06d}_video.mp4"
         source_duration_part = max(0.02, float(duration))
         factor = max(0.01, float(target) / source_duration_part)
@@ -1167,7 +1169,7 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
             vf = f"setpts={factor:.9f}*(PTS-STARTPTS),trim=duration={target:.6f},setpts=PTS-STARTPTS"
         cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                "-ss", f"{start:.6f}", "-t", f"{source_duration_part:.6f}", "-i", str(source),
-               "-an", "-vf", vf, "-t", f"{target:.6f}",
+               "-an", "-vf", vf, "-t", f"{target:.6f}", "-frames:v", str(frame_count),
                *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
                "-video_track_timescale", "30000", "-movflags", "+faststart", str(output)]
         run_checked(cmd, f"video part {index}", output)
@@ -1189,11 +1191,15 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                 continue
             if start > cursor_source + 0.01:
                 gap = start - cursor_source
-                video_parts.append(render_video_segment(cursor_source, gap, gap, part_index))
+                timeline_target += gap
+                gap_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
+                video_parts.append(render_video_segment(cursor_source, gap, gap, part_index, gap_frames))
                 audio_parts.append(render_gap_audio(cursor_source, gap, part_index))
                 part_index += 1
             target = max(0.08, float(item["audio_duration"]))
-            video_parts.append(render_video_segment(start, end - start, target, part_index))
+            timeline_target += target
+            dialogue_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
+            video_parts.append(render_video_segment(start, end - start, target, part_index, dialogue_frames))
             fitted = work_dir / f"part_{part_index:06d}_audio.wav"
             fit_audio_to_window(ffmpeg, ffprobe, Path(item["audio_file"]), fitted, target)
             audio_parts.append(fitted)
@@ -1202,7 +1208,9 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
 
         if cursor_source < source_duration - 0.01:
             tail = source_duration - cursor_source
-            video_parts.append(render_video_segment(cursor_source, tail, tail, part_index))
+            timeline_target += tail
+            tail_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
+            video_parts.append(render_video_segment(cursor_source, tail, tail, part_index, tail_frames))
             audio_parts.append(render_gap_audio(cursor_source, tail, part_index))
         if not video_parts or len(video_parts) != len(audio_parts):
             raise RuntimeError("No valid speech windows found for Hybrid Full Movie Sync")

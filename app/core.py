@@ -1760,7 +1760,7 @@ class EdgeSmartSync:
         else:
             engine = EdgeTTSEngine(ffmpeg=self.ffmpeg, work_dir=paths.work / "edge_tts_temp",
                                    rate=self.edge_tts_rate, pitch=self.edge_tts_pitch, log=self.log)
-            fingerprint_voice = self.voice + "|edge-tts-v1|rate=" + self.edge_tts_rate + "|pitch=" + self.edge_tts_pitch
+            fingerprint_voice = self.voice + "|edge-tts-v1|pron-v2|rate=" + self.edge_tts_rate + "|pitch=" + self.edge_tts_pitch
         checkpoint["tts_provider"] = provider
 
         from parallel_pipeline import run_ordered_pipeline

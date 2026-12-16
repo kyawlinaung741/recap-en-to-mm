@@ -17,6 +17,10 @@ import core
 
 
 class LongVideoSyncTests(unittest.TestCase):
+    def test_audio_clock_rounds_once_to_integer_samples(self):
+        self.assertEqual(core.audio_clock_seconds(1.234567), round(1.234567 * 48000) / 48000.0)
+        self.assertEqual(core.audio_clock_seconds(2.0), 2.0)
+
     def test_cumulative_frame_clock_stays_bounded_over_seven_hours(self):
         frames_done = 0
         total_audio_seconds = 0.0

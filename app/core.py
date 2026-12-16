@@ -330,11 +330,11 @@ _GRADE_PRONUNCIATIONS = {
 
 
 def normalize_grade_pronunciation(text: str) -> str:
-    """Expand standalone grade letters before TTS; keep subtitle/source text unchanged."""
+    """Expand standalone uppercase grade/letter labels before TTS only."""
     value = str(text or "")
-    grade_pattern = re.compile(
-        r"(?<![A-Za-z])(?:SS|S|A|B|C)(?![A-Za-z])(?=\s*အဆင့်)"
-    )
+    # Keep normal English words intact; this function is called only for the
+    # TTS request, so subtitle/source text keeps its original spelling.
+    grade_pattern = re.compile(r"(?<![A-Za-z])(?:SS|S|A|B|C)(?![A-Za-z])")
     return grade_pattern.sub(lambda match: _GRADE_PRONUNCIATIONS[match.group(0)], value)
 
 
@@ -523,6 +523,33 @@ def concat_audio(ffmpeg: str, parts: list[Path], output: Path, work_dir: Path) -
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise RuntimeError(f"Audio concat failed:\n{result.stderr[-4000:]}")
+
+
+def audio_clock_seconds(seconds: float, sample_rate: int = 48000) -> float:
+    """Round a duration once to the exact PCM sample clock used by the mix."""
+    rate = max(1, int(sample_rate))
+    return max(1, int(round(max(0.0, float(seconds)) * rate))) / float(rate)
+
+
+def extract_audio_window(ffmpeg: str, ffprobe: str, source_video: Path, start: float,
+                         duration: float, output: Path) -> float:
+    """Extract source audio with an exact 48 kHz sample count."""
+    target = audio_clock_seconds(duration)
+    samples = int(round(target * 48000))
+    cmd = [
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.6f}",
+        "-t", f"{max(0.0, float(duration)):.6f}", "-i", str(source_video), "-vn",
+        "-af", f"aresample=48000,apad,atrim=end_sample={samples},asetpts=PTS-STARTPTS",
+        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output),
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode != 0 or not output.is_file():
+        output.unlink(missing_ok=True)
+        raise RuntimeError(f"Full movie source audio failed:\n{result.stderr[-3000:]}")
+    actual = probe_wav_duration(ffprobe, output)
+    if abs(actual - target) > 1.0 / 48000.0:
+        raise RuntimeError(f"Source audio window clock mismatch: expected={target:.9f}s, actual={actual:.9f}s")
+    return actual
 
 
 def align_audio_to_video_clock(
@@ -1014,7 +1041,8 @@ def normalize_hybrid_overlay_input(
 def fit_audio_to_window(ffmpeg: str, ffprobe: str, source: Path, output: Path,
                         target_duration: float) -> float:
     """Fit translated speech to its original window without retiming the picture."""
-    target = max(0.08, float(target_duration))
+    target = audio_clock_seconds(max(0.08, float(target_duration)))
+    target_samples = int(round(target * 48000))
     current = probe_wav_duration(ffprobe, source)
     if current <= 0.05:
         raise RuntimeError(f"Dub audio duration invalid: {source}")
@@ -1026,8 +1054,8 @@ def fit_audio_to_window(ffmpeg: str, ffprobe: str, source: Path, output: Path,
     while factor < 0.5:
         filters.append("atempo=0.5")
         factor /= 0.5
-    filters += [f"atempo={factor:.8f}", f"atrim=duration={target:.6f}", "apad",
-                f"atrim=duration={target:.6f}", "asetpts=PTS-STARTPTS"]
+    filters += ["aresample=48000", f"atempo={factor:.8f}", f"atrim=end_sample={target_samples}", "apad",
+                f"atrim=end_sample={target_samples}", "asetpts=PTS-STARTPTS"]
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
            "-af", ",".join(filters), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output)]
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -1067,15 +1095,10 @@ def mix_full_movie_dub(ffmpeg: str, ffprobe: str, source_video: Path,
             if start > cursor + 0.01:
                 gap = start - cursor
                 gap_path = work_dir / f"part_{index:06d}.wav"
-                cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{cursor:.6f}",
-                       "-t", f"{gap:.6f}", "-i", str(source_video), "-vn", "-ar", "48000", "-ac", "2",
-                       "-c:a", "pcm_s16le", str(gap_path)]
-                result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-                if result.returncode != 0 or not gap_path.is_file():
-                    raise RuntimeError(f"Full movie gap audio failed:\n{result.stderr[-3000:]}")
+                extract_audio_window(ffmpeg, ffprobe, source_video, cursor, gap, gap_path)
                 parts.append(gap_path)
                 index += 1
-            target = max(0.08, float(item["audio_duration"]))
+            target = audio_clock_seconds(max(0.08, float(item["audio_duration"])))
             fitted = work_dir / f"part_{index:06d}.wav"
             fit_audio_to_window(ffmpeg, ffprobe, Path(item["audio_file"]), fitted, target)
             parts.append(fitted)
@@ -1084,12 +1107,7 @@ def mix_full_movie_dub(ffmpeg: str, ffprobe: str, source_video: Path,
         if cursor < source_duration - 0.01:
             tail = source_duration - cursor
             tail_path = work_dir / f"part_{index:06d}.wav"
-            cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{cursor:.6f}",
-                   "-t", f"{tail:.6f}", "-i", str(source_video), "-vn", "-ar", "48000", "-ac", "2",
-                   "-c:a", "pcm_s16le", str(tail_path)]
-            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-            if result.returncode != 0 or not tail_path.is_file():
-                raise RuntimeError(f"Full movie tail audio failed:\n{result.stderr[-3000:]}")
+            extract_audio_window(ffmpeg, ffprobe, source_video, cursor, tail, tail_path)
             parts.append(tail_path)
         if not parts:
             raise RuntimeError("No valid dialogue windows found for full movie dub")
@@ -1191,12 +1209,15 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                 continue
             if start > cursor_source + 0.01:
                 gap = start - cursor_source
-                timeline_target += gap
+                gap_target = audio_clock_seconds(gap)
+                timeline_target += gap_target
                 gap_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
-                video_parts.append(render_video_segment(cursor_source, gap, gap, part_index, gap_frames))
-                audio_parts.append(render_gap_audio(cursor_source, gap, part_index))
+                video_parts.append(render_video_segment(cursor_source, gap, gap_target, part_index, gap_frames))
+                gap_audio = work_dir / f"part_{part_index:06d}_audio.wav"
+                extract_audio_window(ffmpeg, ffprobe, source, cursor_source, gap, gap_audio)
+                audio_parts.append(gap_audio)
                 part_index += 1
-            target = max(0.08, float(item["audio_duration"]))
+            target = audio_clock_seconds(max(0.08, float(item["audio_duration"])))
             timeline_target += target
             dialogue_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
             video_parts.append(render_video_segment(start, end - start, target, part_index, dialogue_frames))
@@ -1208,10 +1229,13 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
 
         if cursor_source < source_duration - 0.01:
             tail = source_duration - cursor_source
-            timeline_target += tail
+            tail_target = audio_clock_seconds(tail)
+            timeline_target += tail_target
             tail_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
-            video_parts.append(render_video_segment(cursor_source, tail, tail, part_index, tail_frames))
-            audio_parts.append(render_gap_audio(cursor_source, tail, part_index))
+            video_parts.append(render_video_segment(cursor_source, tail, tail_target, part_index, tail_frames))
+            tail_audio = work_dir / f"part_{part_index:06d}_audio.wav"
+            extract_audio_window(ffmpeg, ffprobe, source, cursor_source, tail, tail_audio)
+            audio_parts.append(tail_audio)
         if not video_parts or len(video_parts) != len(audio_parts):
             raise RuntimeError("No valid speech windows found for Hybrid Full Movie Sync")
 

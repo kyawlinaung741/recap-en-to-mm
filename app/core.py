@@ -428,11 +428,12 @@ def assert_duration_sync(video_seconds: float, audio_seconds: float, *, toleranc
     return diff
 
 
-def next_cumulative_frame_count(audio_end_seconds: float, frames_done: int, fps: int = 30) -> tuple[int, int]:
-    """Allocate frames from the absolute audio timeline; rounding error stays below half a frame."""
+def next_cumulative_frame_count(audio_end_seconds: float, frames_done: int, fps: int = 30,
+                                allow_zero: bool = False) -> tuple[int, int]:
+    """Allocate frames from the absolute audio timeline; rounding stays below half a frame."""
     target_total = int(round(max(0.0, float(audio_end_seconds)) * int(fps)))
     count = target_total - int(frames_done)
-    if count < 1:
+    if count < 1 and not (allow_zero and count == 0):
         raise ValueError(
             f"Audio segment is too short to receive a video frame at {fps} fps "
             f"(audio_end={audio_end_seconds:.9f}s, frames_done={frames_done})."
@@ -1211,8 +1212,13 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                 gap = start - cursor_source
                 gap_target = audio_clock_seconds(gap)
                 timeline_target += gap_target
-                gap_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
-                video_parts.append(render_video_segment(cursor_source, gap, gap_target, part_index, gap_frames))
+                gap_frames, frames_done = next_cumulative_frame_count(
+                    timeline_target, frames_done, fps=30, allow_zero=True
+                )
+                if gap_frames:
+                    video_parts.append(render_video_segment(cursor_source, gap, gap_target, part_index, gap_frames))
+                else:
+                    log(f"⏭️ Hybrid sub-frame gap {gap_target:.4f}s — audio kept, video frame deferred to the next part")
                 gap_audio = work_dir / f"part_{part_index:06d}_audio.wav"
                 extract_audio_window(ffmpeg, ffprobe, source, cursor_source, gap, gap_audio)
                 audio_parts.append(gap_audio)
@@ -1236,7 +1242,7 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
             tail_audio = work_dir / f"part_{part_index:06d}_audio.wav"
             extract_audio_window(ffmpeg, ffprobe, source, cursor_source, tail, tail_audio)
             audio_parts.append(tail_audio)
-        if not video_parts or len(video_parts) != len(audio_parts):
+        if not video_parts or not audio_parts:
             raise RuntimeError("No valid speech windows found for Hybrid Full Movie Sync")
 
         joined_video = work_dir / "joined_video.mp4"

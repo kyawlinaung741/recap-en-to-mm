@@ -21,6 +21,12 @@ class LongVideoSyncTests(unittest.TestCase):
         self.assertEqual(core.audio_clock_seconds(1.234567), round(1.234567 * 48000) / 48000.0)
         self.assertEqual(core.audio_clock_seconds(2.0), 2.0)
 
+    def test_sub_frame_gap_can_defer_its_video_frame(self):
+        count, total = core.next_cumulative_frame_count(8709.506, 261285, fps=30, allow_zero=True)
+        self.assertEqual((count, total), (0, 261285))
+        with self.assertRaises(ValueError):
+            core.next_cumulative_frame_count(8709.506, 261285, fps=30)
+
     def test_cumulative_frame_clock_stays_bounded_over_seven_hours(self):
         frames_done = 0
         total_audio_seconds = 0.0

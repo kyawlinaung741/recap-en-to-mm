@@ -1211,6 +1211,8 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
             if start > cursor_source + 0.01:
                 gap = start - cursor_source
                 gap_target = audio_clock_seconds(gap)
+                gap_audio = work_dir / f"part_{part_index:06d}_audio.wav"
+                gap_target = extract_audio_window(ffmpeg, ffprobe, source, cursor_source, gap, gap_audio)
                 timeline_target += gap_target
                 gap_frames, frames_done = next_cumulative_frame_count(
                     timeline_target, frames_done, fps=30, allow_zero=True
@@ -1219,28 +1221,27 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                     video_parts.append(render_video_segment(cursor_source, gap, gap_target, part_index, gap_frames))
                 else:
                     log(f"⏭️ Hybrid sub-frame gap {gap_target:.4f}s — audio kept, video frame deferred to the next part")
-                gap_audio = work_dir / f"part_{part_index:06d}_audio.wav"
-                extract_audio_window(ffmpeg, ffprobe, source, cursor_source, gap, gap_audio)
                 audio_parts.append(gap_audio)
                 part_index += 1
-            target = audio_clock_seconds(max(0.08, float(item["audio_duration"])))
+            fitted = work_dir / f"part_{part_index:06d}_audio.wav"
+            target = fit_audio_to_window(
+                ffmpeg, ffprobe, Path(item["audio_file"]), fitted,
+                audio_clock_seconds(max(0.08, float(item["audio_duration"])))
+            )
             timeline_target += target
             dialogue_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
             video_parts.append(render_video_segment(start, end - start, target, part_index, dialogue_frames))
-            fitted = work_dir / f"part_{part_index:06d}_audio.wav"
-            fit_audio_to_window(ffmpeg, ffprobe, Path(item["audio_file"]), fitted, target)
             audio_parts.append(fitted)
             cursor_source = end
             part_index += 1
 
         if cursor_source < source_duration - 0.01:
             tail = source_duration - cursor_source
-            tail_target = audio_clock_seconds(tail)
+            tail_audio = work_dir / f"part_{part_index:06d}_audio.wav"
+            tail_target = extract_audio_window(ffmpeg, ffprobe, source, cursor_source, tail, tail_audio)
             timeline_target += tail_target
             tail_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
             video_parts.append(render_video_segment(cursor_source, tail, tail_target, part_index, tail_frames))
-            tail_audio = work_dir / f"part_{part_index:06d}_audio.wav"
-            extract_audio_window(ffmpeg, ffprobe, source, cursor_source, tail, tail_audio)
             audio_parts.append(tail_audio)
         if not video_parts or not audio_parts:
             raise RuntimeError("No valid speech windows found for Hybrid Full Movie Sync")

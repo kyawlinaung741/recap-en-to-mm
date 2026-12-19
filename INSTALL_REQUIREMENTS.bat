@@ -16,14 +16,16 @@ echo [4/4] Checking FFmpeg...
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\get_ffmpeg.ps1" || goto :ffmpeg_fail
 
 echo.
-echo Done. Put your Gemini key in .env (copy .env.example) and run RUN.bat.
+echo Done. FFmpeg 8.0.1 (GTX 1070/NVENC compatible) is ready.
+echo Put your Gemini key in .env (copy .env.example) and run RUN.bat.
 pause
 exit /b 0
 
 :ffmpeg_fail
 echo.
 echo FFmpeg could not be downloaded automatically.
-echo Download it from https://www.gyan.dev/ffmpeg/builds/ (ffmpeg-release-essentials.zip)
+echo Download the pinned FFmpeg 8.0.1 build from:
+echo https://github.com/GyanD/codexffmpeg/releases/tag/8.0.1
 echo and copy ffmpeg.exe and ffprobe.exe from its bin folder into the "ffmpeg" folder next to RUN.bat.
 pause
 exit /b 1

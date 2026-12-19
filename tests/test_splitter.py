@@ -44,6 +44,12 @@ class HybridRenderTests(unittest.TestCase):
 
 
 class PlanTests(unittest.TestCase):
+    def test_gpu_encoder_arguments_are_vendor_specific(self):
+        self.assertIn("h264_nvenc", sp.encoder_args("h264_nvenc", "720"))
+        self.assertIn("-global_quality", sp.encoder_args("h264_qsv", "720"))
+        self.assertIn("-qp_i", sp.encoder_args("h264_amf", "720"))
+        self.assertIn("libx264", sp.encoder_args("libx264", "480"))
+
     def test_exact_cuts_every_n_minutes(self):
         parts = sp.plan_parts(400, 180, smart=False)
         self.assertEqual([(p["start"], p["end"], p["cut"]) for p in parts],

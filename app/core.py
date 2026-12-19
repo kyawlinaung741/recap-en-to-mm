@@ -320,6 +320,7 @@ def spoken_text(text: str) -> str:
         return re.sub(r"\s+", " ", bare).strip()
     return value
 
+
 _GRADE_PRONUNCIATIONS = {
     "SS": "အက်စ်အက်စ်",
     "S": "အက်စ်",
@@ -330,13 +331,11 @@ _GRADE_PRONUNCIATIONS = {
 
 
 def normalize_grade_pronunciation(text: str) -> str:
-    """Expand standalone grade letters before TTS; keep subtitle/source text unchanged."""
+    """Expand standalone uppercase grade/letter labels before TTS only."""
     value = str(text or "")
-    grade_pattern = re.compile(
-        r"(?<![A-Za-z])(?:SS|S|A|B|C)(?![A-Za-z])(?=\s*အဆင့်)"
-    )
+    # Keep normal English words intact; subtitles/source text use the original.
+    grade_pattern = re.compile(r"(?<![A-Za-z])(?:SS|S|A|B|C)(?![A-Za-z])")
     return grade_pattern.sub(lambda match: _GRADE_PRONUNCIATIONS[match.group(0)], value)
-
 
 
 def without_english(text: str) -> str:
@@ -428,11 +427,12 @@ def assert_duration_sync(video_seconds: float, audio_seconds: float, *, toleranc
     return diff
 
 
-def next_cumulative_frame_count(audio_end_seconds: float, frames_done: int, fps: int = 30) -> tuple[int, int]:
-    """Allocate frames from the absolute audio timeline; rounding error stays below half a frame."""
+def next_cumulative_frame_count(audio_end_seconds: float, frames_done: int, fps: int = 30,
+                                allow_zero: bool = False) -> tuple[int, int]:
+    """Allocate frames from the absolute audio timeline; rounding stays below half a frame."""
     target_total = int(round(max(0.0, float(audio_end_seconds)) * int(fps)))
     count = target_total - int(frames_done)
-    if count < 1:
+    if count < 1 and not (allow_zero and count == 0):
         raise ValueError(
             f"Audio segment is too short to receive a video frame at {fps} fps "
             f"(audio_end={audio_end_seconds:.9f}s, frames_done={frames_done})."
@@ -523,6 +523,33 @@ def concat_audio(ffmpeg: str, parts: list[Path], output: Path, work_dir: Path) -
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise RuntimeError(f"Audio concat failed:\n{result.stderr[-4000:]}")
+
+
+def audio_clock_seconds(seconds: float, sample_rate: int = 48000) -> float:
+    """Round a duration once to the exact PCM sample clock used by the mix."""
+    rate = max(1, int(sample_rate))
+    return max(1, int(round(max(0.0, float(seconds)) * rate))) / float(rate)
+
+
+def extract_audio_window(ffmpeg: str, ffprobe: str, source_video: Path, start: float,
+                         duration: float, output: Path) -> float:
+    """Extract source audio with an exact 48 kHz sample count."""
+    target = audio_clock_seconds(duration)
+    samples = int(round(target * 48000))
+    cmd = [
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.6f}",
+        "-t", f"{max(0.0, float(duration)):.6f}", "-i", str(source_video), "-vn",
+        "-af", f"aresample=48000,apad,atrim=end_sample={samples},asetpts=PTS-STARTPTS",
+        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output),
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode != 0 or not output.is_file():
+        output.unlink(missing_ok=True)
+        raise RuntimeError(f"Full movie source audio failed:\n{result.stderr[-3000:]}")
+    actual = probe_wav_duration(ffprobe, output)
+    if abs(actual - target) > 1.0 / 48000.0:
+        raise RuntimeError(f"Source audio window clock mismatch: expected={target:.9f}s, actual={actual:.9f}s")
+    return actual
 
 
 def align_audio_to_video_clock(
@@ -985,29 +1012,104 @@ def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path, volume_percen
 
 def normalize_hybrid_overlay_input(
     ffmpeg: str, input_video: Path, output_video: Path, encoder: str,
-    quality: str, log: LogFn = _noop,
+    quality: str, log: LogFn = _noop, layout: dict[str, Any] | None = None,
+    mirror_video: bool = True, zoom_factor: float = 1.05,
 ) -> Path:
     """Make a clean CFR intermediate for the optional Hybrid overlay flow."""
     output_video.unlink(missing_ok=True)
     pixel_format = "nv12" if encoder == "h264_qsv" else "yuv420p"
-    log("🔧 Hybrid Compatibility Overlay — normalizing video to zero-based CFR 30 FPS")
+    # Hybrid assembles source-sized clips.  Production overlays, however, use
+    # coordinates from the user-selected output canvas.  Apply the same frame
+    # layout as standard Smart Sync here, before subtitle PNGs and blur boxes
+    # are composited, so both paths use identical dimensions and positions.
+    visual, _ = _visual_filters(mirror_video, zoom_factor, layout)
+    graph = f"[0:v]setpts=PTS-STARTPTS,fps=30,{visual},format={pixel_format}[vout]"
+    log("🔧 Hybrid Overlay Input — applying output canvas + zero-based CFR 30 FPS")
     cmd = [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(input_video),
-        "-an", "-vf", f"setpts=PTS-STARTPTS,fps=30,format={pixel_format}",
+        "-an", "-filter_complex", graph, "-map", "[vout]",
         *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
-        "-video_track_timescale", "30000", "-movflags", "+faststart", str(output_video),
+        "-video_track_timescale", "30000", "-progress", "pipe:1", "-nostats",
+        "-movflags", "+faststart", str(output_video),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if result.returncode != 0 or not output_video.is_file() or output_video.stat().st_size == 0:
+    import tempfile
+    import time as _time
+
+    total_duration = 0.0
+    try:
+        ffprobe_name = "ffprobe.exe" if Path(ffmpeg).suffix.lower() == ".exe" else "ffprobe"
+        ffprobe_path = Path(ffmpeg).with_name(ffprobe_name)
+        if not ffprobe_path.is_file():
+            ffprobe_path = Path(shutil.which(ffprobe_name) or ffprobe_name)
+        total_duration = max(0.001, probe_duration(str(ffprobe_path), input_video))
+    except Exception as exc:
+        # Progress reporting must never prevent the actual normalization.
+        log(f"⚠️ Hybrid Overlay Input duration probe unavailable; continuing with elapsed-time logs: {exc}")
+
+    started = _time.monotonic()
+    last_logged_percent = -5
+    last_logged_at = started
+    last_out_seconds = 0.0
+    log(f"🔧 Hybrid Overlay Input started | encoder={encoder} | input={input_video.name}")
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as err_file:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=err_file,
+            text=True, encoding="utf-8", errors="replace", bufsize=1,
+        )
+        if proc.stdout is not None:
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                if key == "out_time_ms":
+                    try:
+                        last_out_seconds = max(0.0, int(value) / 1_000_000.0)
+                    except ValueError:
+                        pass
+                elif key == "progress":
+                    now = _time.monotonic()
+                    elapsed = now - started
+                    if total_duration > 0:
+                        percent = min(100, int(last_out_seconds * 100 / total_duration))
+                        if percent >= last_logged_percent + 5 or now - last_logged_at >= 10:
+                            speed = last_out_seconds / elapsed if elapsed > 0 else 0.0
+                            log(
+                                f"🔧 Hybrid Overlay Input progress {percent:3d}% | "
+                                f"{last_out_seconds:.1f}/{total_duration:.1f}s | "
+                                f"elapsed={elapsed:.0f}s | speed={speed:.2f}x | encoder={encoder}"
+                            )
+                            last_logged_percent = percent
+                            last_logged_at = now
+                    elif now - last_logged_at >= 10:
+                        log(
+                            f"🔧 Hybrid Overlay Input still running | elapsed={elapsed:.0f}s | "
+                            f"processed={last_out_seconds:.1f}s | encoder={encoder}"
+                        )
+                        last_logged_at = now
+            proc.stdout.close()
+        return_code = proc.wait()
+        err_file.seek(0)
+        stderr_text = err_file.read()
+    elapsed = _time.monotonic() - started
+    if return_code == 0:
+        log(
+            f"✅ Hybrid Overlay Input ended | elapsed={elapsed:.1f}s | "
+            f"processed={last_out_seconds:.1f}s | encoder={encoder}"
+        )
+    else:
+        log(f"❌ Hybrid Overlay Input failed | exit={return_code} | elapsed={elapsed:.1f}s | encoder={encoder}")
+    if return_code != 0 or not output_video.is_file() or output_video.stat().st_size == 0:
         output_video.unlink(missing_ok=True)
-        raise RuntimeError(f"Hybrid compatibility video normalization failed:\n{result.stderr[-4000:]}")
+        raise RuntimeError(f"Hybrid compatibility video normalization failed:\n{stderr_text[-4000:]}")
     return output_video
 
 
 def fit_audio_to_window(ffmpeg: str, ffprobe: str, source: Path, output: Path,
                         target_duration: float) -> float:
     """Fit translated speech to its original window without retiming the picture."""
-    target = max(0.08, float(target_duration))
+    target = audio_clock_seconds(max(0.08, float(target_duration)))
+    target_samples = int(round(target * 48000))
     current = probe_wav_duration(ffprobe, source)
     if current <= 0.05:
         raise RuntimeError(f"Dub audio duration invalid: {source}")
@@ -1019,8 +1121,8 @@ def fit_audio_to_window(ffmpeg: str, ffprobe: str, source: Path, output: Path,
     while factor < 0.5:
         filters.append("atempo=0.5")
         factor /= 0.5
-    filters += [f"atempo={factor:.8f}", f"atrim=duration={target:.6f}", "apad",
-                f"atrim=duration={target:.6f}", "asetpts=PTS-STARTPTS"]
+    filters += ["aresample=48000", f"atempo={factor:.8f}", f"atrim=end_sample={target_samples}", "apad",
+                f"atrim=end_sample={target_samples}", "asetpts=PTS-STARTPTS"]
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
            "-af", ",".join(filters), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output)]
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -1060,15 +1162,10 @@ def mix_full_movie_dub(ffmpeg: str, ffprobe: str, source_video: Path,
             if start > cursor + 0.01:
                 gap = start - cursor
                 gap_path = work_dir / f"part_{index:06d}.wav"
-                cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{cursor:.6f}",
-                       "-t", f"{gap:.6f}", "-i", str(source_video), "-vn", "-ar", "48000", "-ac", "2",
-                       "-c:a", "pcm_s16le", str(gap_path)]
-                result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-                if result.returncode != 0 or not gap_path.is_file():
-                    raise RuntimeError(f"Full movie gap audio failed:\n{result.stderr[-3000:]}")
+                extract_audio_window(ffmpeg, ffprobe, source_video, cursor, gap, gap_path)
                 parts.append(gap_path)
                 index += 1
-            target = max(0.08, float(item["audio_duration"]))
+            target = audio_clock_seconds(max(0.08, float(item["audio_duration"])))
             fitted = work_dir / f"part_{index:06d}.wav"
             fit_audio_to_window(ffmpeg, ffprobe, Path(item["audio_file"]), fitted, target)
             parts.append(fitted)
@@ -1077,12 +1174,7 @@ def mix_full_movie_dub(ffmpeg: str, ffprobe: str, source_video: Path,
         if cursor < source_duration - 0.01:
             tail = source_duration - cursor
             tail_path = work_dir / f"part_{index:06d}.wav"
-            cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{cursor:.6f}",
-                   "-t", f"{tail:.6f}", "-i", str(source_video), "-vn", "-ar", "48000", "-ac", "2",
-                   "-c:a", "pcm_s16le", str(tail_path)]
-            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-            if result.returncode != 0 or not tail_path.is_file():
-                raise RuntimeError(f"Full movie tail audio failed:\n{result.stderr[-3000:]}")
+            extract_audio_window(ffmpeg, ffprobe, source_video, cursor, tail, tail_path)
             parts.append(tail_path)
         if not parts:
             raise RuntimeError("No valid dialogue windows found for full movie dub")
@@ -1159,10 +1251,15 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
         if abs(factor - 1.0) < 1e-7:
             vf = "setpts=PTS-STARTPTS"
         else:
-            vf = f"setpts={factor:.9f}*(PTS-STARTPTS),trim=duration={target:.6f},setpts=PTS-STARTPTS"
+            # The absolute sample-clock allocator below owns the output length.
+            # Do not trim by the floating-point target here: when target*30 is
+            # halfway between frame counts, a per-part trim can discard the
+            # boundary frame selected by the cumulative CFR clock. Repeating
+            # that rounding across thousands of parts causes gradual drift.
+            vf = f"setpts={factor:.9f}*(PTS-STARTPTS),setpts=PTS-STARTPTS"
         cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                "-ss", f"{start:.6f}", "-t", f"{source_duration_part:.6f}", "-i", str(source),
-               "-an", "-vf", vf, "-t", f"{target:.6f}", "-frames:v", str(frame_count),
+               "-an", "-vf", vf, "-frames:v", str(frame_count),
                *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
                "-video_track_timescale", "30000", "-movflags", "+faststart", str(output)]
         run_checked(cmd, f"video part {index}", output)
@@ -1184,28 +1281,40 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                 continue
             if start > cursor_source + 0.01:
                 gap = start - cursor_source
-                timeline_target += gap
-                gap_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
-                video_parts.append(render_video_segment(cursor_source, gap, gap, part_index, gap_frames))
-                audio_parts.append(render_gap_audio(cursor_source, gap, part_index))
+                gap_target = audio_clock_seconds(gap)
+                gap_audio = work_dir / f"part_{part_index:06d}_audio.wav"
+                gap_target = extract_audio_window(ffmpeg, ffprobe, source, cursor_source, gap, gap_audio)
+                timeline_target += gap_target
+                gap_frames, frames_done = next_cumulative_frame_count(
+                    timeline_target, frames_done, fps=30, allow_zero=True
+                )
+                if gap_frames:
+                    video_parts.append(render_video_segment(cursor_source, gap, gap_target, part_index, gap_frames))
+                else:
+                    log(f"⏭️ Hybrid sub-frame gap {gap_target:.4f}s — audio kept, video frame deferred to the next part")
+                audio_parts.append(gap_audio)
                 part_index += 1
-            target = max(0.08, float(item["audio_duration"]))
+            fitted = work_dir / f"part_{part_index:06d}_audio.wav"
+            target = fit_audio_to_window(
+                ffmpeg, ffprobe, Path(item["audio_file"]), fitted,
+                audio_clock_seconds(max(0.08, float(item["audio_duration"])))
+            )
             timeline_target += target
             dialogue_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
             video_parts.append(render_video_segment(start, end - start, target, part_index, dialogue_frames))
-            fitted = work_dir / f"part_{part_index:06d}_audio.wav"
-            fit_audio_to_window(ffmpeg, ffprobe, Path(item["audio_file"]), fitted, target)
             audio_parts.append(fitted)
             cursor_source = end
             part_index += 1
 
         if cursor_source < source_duration - 0.01:
             tail = source_duration - cursor_source
-            timeline_target += tail
+            tail_audio = work_dir / f"part_{part_index:06d}_audio.wav"
+            tail_target = extract_audio_window(ffmpeg, ffprobe, source, cursor_source, tail, tail_audio)
+            timeline_target += tail_target
             tail_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
-            video_parts.append(render_video_segment(cursor_source, tail, tail, part_index, tail_frames))
-            audio_parts.append(render_gap_audio(cursor_source, tail, part_index))
-        if not video_parts or len(video_parts) != len(audio_parts):
+            video_parts.append(render_video_segment(cursor_source, tail, tail_target, part_index, tail_frames))
+            audio_parts.append(tail_audio)
+        if not video_parts or not audio_parts:
             raise RuntimeError("No valid speech windows found for Hybrid Full Movie Sync")
 
         joined_video = work_dir / "joined_video.mp4"
@@ -1729,7 +1838,7 @@ class EdgeSmartSync:
         else:
             engine = EdgeTTSEngine(ffmpeg=self.ffmpeg, work_dir=paths.work / "edge_tts_temp",
                                    rate=self.edge_tts_rate, pitch=self.edge_tts_pitch, log=self.log)
-            fingerprint_voice = self.voice + "|edge-tts-v1|rate=" + self.edge_tts_rate + "|pitch=" + self.edge_tts_pitch
+            fingerprint_voice = self.voice + "|edge-tts-v1|pron-v2|rate=" + self.edge_tts_rate + "|pitch=" + self.edge_tts_pitch
         checkpoint["tts_provider"] = provider
 
         from parallel_pipeline import run_ordered_pipeline
@@ -1983,10 +2092,11 @@ class EdgeSmartSync:
             overlay_mode = ("compatibility" if self.full_movie_dub else "standard") if requested_mode == "auto" else requested_mode
             self.log(f"🎨 Production overlay pass — mode={overlay_mode} | Blur / Title PNG / Logo...")
             overlay_input = paths.synced_video_noaudio
-            if self.full_movie_dub and overlay_mode == "compatibility":
+            if self.full_movie_dub:
                 overlay_input = normalize_hybrid_overlay_input(
                     self.ffmpeg, overlay_input, paths.work / "hybrid_overlay_cfr30.mp4",
-                    encoder, self.video_quality, self.log,
+                    encoder, self.video_quality, self.log, layout=layout,
+                    mirror_video=self.mirror_video, zoom_factor=self.zoom_factor,
                 )
             video_for_mux = apply_production_overlays(
                 self.ffmpeg, overlay_input, paths.decorated_video_noaudio,

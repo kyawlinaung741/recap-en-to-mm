@@ -86,6 +86,12 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(core.spoken_text("ရတနာ (၁၀၀) ခု"), "ရတနာ (၁၀၀) ခု")
         self.assertEqual(core.without_english("ကျွန်တော်တို့ Sect က အင်အားကြီးတယ်"), "ကျွန်တော်တို့ က အင်အားကြီးတယ်")
 
+    def test_standalone_letter_labels_are_pronounced_for_tts(self):
+        self.assertEqual(core.normalize_grade_pronunciation("B နဲ့ C ကို နှိုင်းယှဉ်တယ်"),
+                         "ဘီ နဲ့ စီ ကို နှိုင်းယှဉ်တယ်")
+        self.assertEqual(core.normalize_grade_pronunciation("ABC က အမည်တစ်ခု"), "ABC က အမည်တစ်ခု")
+        self.assertEqual(core.normalize_grade_pronunciation("B အဆင့်"), "ဘီ အဆင့်")
+
     def test_the_render_names_the_line_it_stopped_at(self):
         source = (APP / "core.py").read_text(encoding="utf-8")
         self.assertIn("Edge TTS FAILED at segment {idx}", source)

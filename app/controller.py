@@ -359,7 +359,7 @@ class App(tk.Tk):
         overlay_modes = self._overlay_mode_labels
         ttk.Combobox(source_box, textvariable=self.hybrid_overlay_mode, state="readonly",
                      values=tuple(overlay_modes.values())).grid(row=4, column=1, sticky="ew", pady=3)
-        hint(4, "Auto = Hybrid ဖွင့်ရင် compatibility flow၊ ပိတ်ရင် standard flow")
+        hint(4, "Auto = Canvas နဲ့ Overlay ကို တစ်ခါတည်းထုတ်မယ်။ အဆင်မပြေရင် Compatibility ကိုရွေးပါ။")
 
         self.edge_voice_label = ttk.Label(source_box, text="Narrator Voice")
         self.edge_voice_label.grid(row=11, column=0, sticky="w", padx=(0, 8), pady=3)

@@ -138,7 +138,20 @@ class Renderer:
         self.width, self.height, self.x, self.y = geometry(self.s, frame)
         self.folder.mkdir(parents=True, exist_ok=True)
 
+        self.browser = self.pw = None
+        fonts = myanmar_fonts().get(self.s["font"], [])
+        self.font = next((p for p in fonts if ("bold" in p.lower()) == bool(self.s["bold"])),
+                         fonts[0] if fonts else None)
+        font_hash = hashlib.sha256(Path(self.font).read_bytes()).hexdigest() if self.font else None
+        self.signature = json.dumps({"style": self.s, "frame": list(frame), "renderer": 2,
+                                     "font_hash": font_hash}, sort_keys=True)
+
     def __enter__(self):
+        return self
+
+    def _open_browser(self):
+        if self.browser is not None:
+            return
         from playwright.sync_api import sync_playwright
         candidates = _browser_launcher()
         self.pw = sync_playwright().start()
@@ -155,12 +168,10 @@ class Renderer:
             self.page = self.browser.new_page(viewport={"width": self.width, "height": self.height},
                                               device_scale_factor=1)
             s = self.s
-            font_files = myanmar_fonts().get(s["font"], [])
             font_css = ""
             family = html.escape(s["font"], quote=True)
-            if font_files:
-                chosen = next((p for p in font_files if ("bold" in p.lower()) == bool(s["bold"])), font_files[0])
-                data = base64.b64encode(Path(chosen).read_bytes()).decode()
+            if self.font:
+                data = base64.b64encode(Path(self.font).read_bytes()).decode()
                 font_css = f"@font-face{{font-family:SubtitleFont;src:url(data:font/ttf;base64,{data})}}"
                 family = "SubtitleFont"
             stroke = max(2, round(s["size"] * .075)) if s["outline_width"] < 0 else s["outline_width"]
@@ -177,8 +188,6 @@ font-weight:{700 if s['bold'] else 400};line-height:1.45;white-space:pre-wrap;
 color:{s['color']};-webkit-text-stroke:{stroke}px {s['outline_color']};paint-order:stroke fill;
 text-shadow:{shadow}}}</style><div id=card><div id=text></div></div>""")
             self.page.evaluate("() => document.fonts.ready")
-            self.signature = json.dumps({"style": s, "frame": list(self.frame), "renderer": 1}, sort_keys=True)
-            return self
         except Exception:
             self.__exit__(None, None, None)
             raise
@@ -186,10 +195,13 @@ text-shadow:{shadow}}}</style><div id=card><div id=text></div></div>""")
     def __exit__(self, *_args):
         if self.browser:
             self.browser.close()
-        self.pw.stop()
+        if self.pw:
+            self.pw.stop()
+        self.browser = self.pw = None
 
     def cards(self, text: str) -> list[str]:
         """Measure shaped words with the same browser/font as the PNG; never break combining marks."""
+        self._open_browser()
         return self.page.evaluate(r"""text => {
 const el=document.querySelector('#text'), css=getComputedStyle(el), ctx=document.createElement('canvas').getContext('2d');
 ctx.font=`${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
@@ -212,21 +224,44 @@ return cards;
     def png(self, text: str) -> Path:
         key = hashlib.sha256((self.signature + text).encode()).hexdigest()[:24]
         path = self.folder / f"cue_{key}.png"
-        if not path.is_file():
-            self.page.evaluate("text => {document.querySelector('#text').textContent=text}", text)
-            self.page.locator("#card").evaluate("(el, blank) => {el.style.visibility=blank?'hidden':'visible'}", not text)
-            self.page.screenshot(path=str(path), omit_background=True, animations="disabled")
+        if not path.is_file() or not path.stat().st_size:
+            self._open_browser()
+            self.page.evaluate("""text => {
+                document.querySelector('#text').textContent=text;
+                document.querySelector('#card').style.visibility=text?'visible':'hidden';
+            }""", text)
+            tmp = path.with_suffix(".tmp.png")
+            self.page.screenshot(path=str(tmp), omit_background=True, animations="disabled")
+            tmp.replace(path)
         return path
 
     def prepare(self, segments: list[dict], *, should_stop=lambda: False, log=print) -> list[dict]:
+        # Cache only measured line breaks. Cue times must follow the current WAV.
+        cache = self.folder / "cards.json"
+        try:
+            saved = json.loads(cache.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        cards_by_key = saved.copy() if isinstance(saved, dict) else {}
+        used = {}
         cues = []
+        hits = 0
         for index, seg in enumerate(segments):
             if should_stop():
                 raise InterruptedError("STOP requested during subtitle PNG rendering")
             start, end = float(seg["start"]), float(seg["end"])
             if end <= start:
                 continue
-            cards = self.cards(seg.get("text", ""))
+            text = seg.get("text", "")
+            key = hashlib.sha256((self.signature + _clean(text)).encode()).hexdigest()
+            cards = cards_by_key.get(key)
+            if isinstance(cards, list) and all(isinstance(card, str) for card in cards) and (
+                re.sub(r"\s", "", "".join(cards)) == re.sub(r"\s", "", _clean(text))
+            ):
+                hits += 1
+            else:
+                cards = cards_by_key[key] = self.cards(text)
+            used[key] = cards
             weights = [max(1, len(re.sub(r"\s", "", card))) for card in cards]
             total, elapsed = sum(weights), 0
             for card, weight in zip(cards, weights):
@@ -236,6 +271,11 @@ return cards;
                 cues.append(dict(start=a, end=b, text=card, png=str(self.png(card))))
             if index % 25 == 0:
                 log(f"📝 Subtitle PNG {index+1}/{len(segments)}")
+        if saved != used:
+            tmp = cache.with_suffix(".tmp")
+            tmp.write_text(json.dumps(used, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(cache)
+        log(f"📝 Subtitle layout cache: {hits}/{len(segments)} hits")
         return cues
 
 

@@ -951,9 +951,20 @@ def render_video_part(
         raise RuntimeError(f"Video segment render ({encoder}) returned success but produced no output file.")
     return metrics
 
-def concat_video_parts(ffmpeg: str, parts: list[Path], output: Path, work_dir: Path) -> None:
+def concat_video_parts(ffmpeg: str, parts: list[Path], output: Path, work_dir: Path,
+                       *, frame_counts: list[int] | None = None) -> None:
     list_file = work_dir / "video_parts.txt"
-    list_file.write_text("\n".join(_concat_list_line(p) for p in parts) + "\n", encoding="utf-8")
+    lines = []
+    frames = previous_us = 0
+    for i, path in enumerate(parts):
+        lines.append(_concat_list_line(path))
+        if frame_counts is not None:
+            # Override millisecond-rounded MP4 durations with absolute frame boundaries.
+            frames += frame_counts[i]
+            end_us = round(frames * 1_000_000 / 30)
+            lines.append(f"duration {(end_us - previous_us) / 1_000_000:.6f}")
+            previous_us = end_us
+    list_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     # Every segment is encoded at CFR 30 fps with a 1/30000 MP4 time base.
     # Keep that exact frame clock when remuxing thousands of parts; do not let
     # per-file MP4 timescale rounding accumulate across a multi-hour timeline.
@@ -976,7 +987,8 @@ def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path, volume_percen
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(video), "-i", str(audio),
         "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", *volume, "-c:a", "aac", "-b:a", "192k",
-        "-shortest", "-video_track_timescale", "30000", "-movflags", "+faststart", str(output),
+        # The pre-mux gate bounds the difference. Preserve the final frame and AAC tail.
+        "-video_track_timescale", "30000", "-movflags", "+faststart", str(output),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
@@ -985,7 +997,7 @@ def mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path, volume_percen
 
 def normalize_hybrid_overlay_input(
     ffmpeg: str, input_video: Path, output_video: Path, encoder: str,
-    quality: str, log: LogFn = _noop,
+    quality: str, log: LogFn = _noop, visual: str = "null",
 ) -> Path:
     """Make a clean CFR intermediate for the optional Hybrid overlay flow."""
     output_video.unlink(missing_ok=True)
@@ -993,7 +1005,8 @@ def normalize_hybrid_overlay_input(
     log("🔧 Hybrid Compatibility Overlay — normalizing video to zero-based CFR 30 FPS")
     cmd = [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(input_video),
-        "-an", "-vf", f"setpts=PTS-STARTPTS,fps=30,format={pixel_format}",
+        "-an", "-filter_complex", f"[0:v]setpts=PTS-STARTPTS,fps=30,{visual},format={pixel_format}[out]",
+        "-map", "[out]",
         *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
         "-video_track_timescale", "30000", "-movflags", "+faststart", str(output_video),
     ]
@@ -1102,129 +1115,162 @@ def mix_full_movie_dub(ffmpeg: str, ffprobe: str, source_video: Path,
 
 
 
+@dataclass
+class _HybridPart:
+    start: float
+    duration: float
+    samples: int
+    frames: int
+    voice: Path | None
+
+
+def _hybrid_plan(timing: list[dict[str, Any]], source_duration: float) -> list[_HybridPart]:
+    """Plan before dispatch. Each cut is within half a frame of its PCM boundary."""
+    parts = []
+    samples = frames = 0
+
+    def add(start: float, duration: float, count: int, voice: Path | None = None) -> None:
+        nonlocal samples, frames
+        samples += count
+        # Each 30 fps frame spans exactly 1600 samples at 48 kHz.
+        end_frame = (samples + 800) // 1600
+        parts.append(_HybridPart(start, duration, count, end_frame - frames, voice))
+        frames = end_frame
+
+    cursor = 0.0
+    rendered = []
+    for item in sorted(timing, key=lambda row: float(row.get("source_start", row.get("video_start", 0)))):
+        start = max(cursor, float(item.get("source_start", item.get("video_start", 0))))
+        end = min(source_duration, float(item.get("source_end", item.get("video_end", start))))
+        if end <= start + 0.01:
+            continue
+        if start > cursor + 0.01:
+            gap = start - cursor
+            add(cursor, gap, round(gap * 48000))
+        # audio_duration is measured after applying the requested rate and trimming.
+        count = round(max(0.08, float(item["audio_duration"])) * 48000)
+        item.update(audio_start=samples / 48000, audio_end=(samples + count) / 48000,
+                    audio_duration=count / 48000)
+        add(start, end - start, count, Path(item["audio_file"]))
+        rendered.append(item)
+        cursor = end
+    if not rendered:
+        raise RuntimeError("No valid speech windows found for Hybrid Full Movie Sync")
+    if cursor < source_duration - 0.01:
+        tail = source_duration - cursor
+        add(cursor, tail, round(tail * 48000))
+    # Subtitles and the exported plan must use the exact same cuts as the render.
+    timing[:] = rendered
+    return parts
+
+
+def _hybrid_workers(encoder: str) -> int:
+    cores = os.cpu_count() or 1
+    default = 3 if encoder in _HARDWARE_ENCODERS and cores >= 12 else (2 if cores >= 4 else 1)
+    try:
+        return max(1, min(3, int(os.getenv("RECAP_HYBRID_WORKERS", str(default)))))
+    except ValueError:
+        return default
+
+
 def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
                            timing: list[dict[str, Any]], video_output: Path,
                            audio_output: Path, encoder: str = "libx264",
-                           quality: str = "1080", log: LogFn = _noop) -> None:
-    """Retime speech windows while preserving every non-speech scene.
+                           quality: str = "1080", log: LogFn = _noop,
+                           should_stop: Callable[[], bool] = lambda: False) -> int:
+    """Render independent pairs concurrently, then join in source order without intermediate AAC."""
+    from concurrent.futures import ThreadPoolExecutor
+    from tempfile import TemporaryDirectory
 
-    This intentionally renders one short video/audio part at a time and then
-    concatenates the parts.  It avoids a giant filter graph and therefore works
-    with older Windows FFmpeg builds that do not provide
-    script-based FFmpeg filter graphs and with long movies whose command line would
-    exceed Windows' process-creation limit.
-    """
     if not timing:
         raise ValueError("Hybrid Full Movie Sync requires translated segments")
-    source_duration = probe_duration(ffprobe, source)
-    timing = sorted(timing, key=lambda row: float(row.get("source_start", row.get("video_start", 0.0))))
-    total_parts = 0
-    count_cursor = 0.0
-    for item in timing:
-        count_start = max(count_cursor, float(item.get("source_start", item.get("video_start", 0.0))))
-        count_end = min(source_duration, float(item.get("source_end", item.get("video_end", count_start))))
-        if count_end <= count_start + 0.01:
-            continue
-        if count_start > count_cursor + 0.01:
-            total_parts += 1
-        total_parts += 1
-        count_cursor = count_end
-    if count_cursor < source_duration - 0.01:
-        total_parts += 1
-    total_parts = max(1, total_parts)
-    log(f"🔄 Hybrid render queued: {total_parts} video parts + audio parts")
-    work_dir = video_output.parent / (video_output.stem + "_parts")
-    if work_dir.exists():
-        shutil.rmtree(work_dir, ignore_errors=True)
-    work_dir.mkdir(parents=True, exist_ok=True)
-    video_parts: list[Path] = []
-    audio_parts: list[Path] = []
-    cursor_source = 0.0
-    part_index = 0
-    frames_done = 0
-    timeline_target = 0.0
+    parts = _hybrid_plan(timing, probe_duration(ffprobe, source))
+    workers = min(len(parts), _hybrid_workers(encoder))
+    log(f"🔄 Hybrid render queued: {len(parts)} parts | workers={workers} | {encoder}")
+    video_parts, audio_parts, counts = [], [], []
 
-    def run_checked(cmd: list[str], label: str, output: Path) -> None:
+    def check_stop():
+        if should_stop():
+            raise InterruptedError("STOP requested during Hybrid render")
+
+    def run_checked(cmd: list[str], output: Path, expected_frames: int = 0) -> None:
         result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if result.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
-            output.unlink(missing_ok=True)
-            raise RuntimeError(f"Hybrid Full Movie Sync {label} failed:\n{result.stderr[-4000:]}")
+        if result.returncode or not output.is_file() or not output.stat().st_size:
+            raise RuntimeError(f"Hybrid {output.name} failed:\n{result.stderr[-3000:]}")
+        if expected_frames:
+            # -frames:v is a cap, not a guarantee. Reject short parts before concat.
+            actual = re.findall(r"(?m)^frame=\s*(\d+)", result.stdout)
+            if not actual or int(actual[-1]) != expected_frames:
+                raise RuntimeError(f"{output.name}: expected {expected_frames} frames, got {actual[-1:]}")
 
-    def render_video_segment(start: float, duration: float, target: float, index: int, frame_count: int) -> Path:
-        output = work_dir / f"part_{index:06d}_video.mp4"
-        source_duration_part = max(0.02, float(duration))
-        factor = max(0.01, float(target) / source_duration_part)
-        percent = min(100, round(index * 100 / total_parts))
-        log(f"🎞️ Hybrid part {index + 1}/{total_parts} ({percent}% complete) — source {start:.2f}s + {duration:.2f}s → {target:.2f}s")
-        if abs(factor - 1.0) < 1e-7:
-            vf = "setpts=PTS-STARTPTS"
-        else:
-            vf = f"setpts={factor:.9f}*(PTS-STARTPTS),trim=duration={target:.6f},setpts=PTS-STARTPTS"
-        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-               "-ss", f"{start:.6f}", "-t", f"{source_duration_part:.6f}", "-i", str(source),
-               "-an", "-vf", vf, "-t", f"{target:.6f}", "-frames:v", str(frame_count),
-               *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
-               "-video_track_timescale", "30000", "-movflags", "+faststart", str(output)]
-        run_checked(cmd, f"video part {index}", output)
-        return output
+    def render(index: int):
+        check_stop()
+        part = parts[index]
+        audio = work / f"part_{index:06d}.wav"
+        video = work / f"part_{index:06d}.mp4"
+        prefix = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error"]
+        seek = ["-ss", f"{part.start:.6f}", "-t", f"{part.duration:.6f}"]
+        audio_input = ["-i", str(part.voice)] if part.voice else [*seek, "-i", str(source)]
+        # Narration already has its final speed. Resample once, without atempo.
+        run_checked([*prefix, *audio_input, "-vn", "-af",
+                     f"aresample=48000,apad,atrim=end_sample={part.samples},asetpts=PTS-STARTPTS",
+                     "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(audio)], audio)
+        if round(probe_wav_duration(ffprobe, audio) * 48000) != part.samples:
+            raise RuntimeError(f"Hybrid sample count mismatch: {audio.name}")
+        if part.frames:
+            check_stop()
+            factor = part.samples / (48000 * part.duration)
+            # Leave enough input for a sub-frame gap. Pad the final picture when
+            # the source frame cadence would otherwise yield one frame too few.
+            vf = (f"settb=AVTB,setpts={factor:.12f}*(PTS-STARTPTS),"
+                  "tpad=stop_mode=clone:stop=2,fps=30:start_time=0,"
+                  f"tpad=stop_mode=clone:stop=-1,trim=end_frame={part.frames}")
+            run_checked([*prefix, "-threads", "2", "-ss", f"{part.start:.6f}",
+                         "-t", f"{max(0.1, part.duration):.6f}", "-i", str(source),
+                         "-an", "-vf", vf, "-frames:v", str(part.frames),
+                         *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
+                         "-video_track_timescale", "30000", "-progress", "pipe:1", "-nostats",
+                         str(video)], video, part.frames)
+        return video, audio
 
-    def render_gap_audio(start: float, duration: float, index: int) -> Path:
-        output = work_dir / f"part_{index:06d}_audio.wav"
-        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-               "-ss", f"{start:.6f}", "-t", f"{duration:.6f}", "-i", str(source), "-vn",
-               "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(output)]
-        run_checked(cmd, f"gap audio part {index}", output)
-        return output
+    with TemporaryDirectory(prefix="hybrid_", dir=video_output.parent) as folder:
+        work = Path(folder)
+        index = 0
+        while index < len(parts):
+            try:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    # Limit in-flight work, including on stop or a GPU session error.
+                    pending = {}
+                    while index < len(parts):
+                        check_stop()
+                        while len(pending) < workers and index + len(pending) < len(parts):
+                            pos = index + len(pending)
+                            pending[pos] = pool.submit(render, pos)
+                        video, audio = pending.pop(index).result()
+                        if parts[index].frames:
+                            video_parts.append(video)
+                            counts.append(parts[index].frames)
+                        audio_parts.append(audio)
+                        index += 1
+                        if index % 10 == 0 or index == len(parts) or index == 1:
+                            log(f"🎞️ Hybrid parts rendered: {index}/{len(parts)}")
+            except RuntimeError as exc:
+                if workers == 1:
+                    raise
+                log(f"⚠️ Hybrid parallel render failed at part {index+1}, retrying serially: {exc}")
+                workers = 1
 
-    try:
-        for item in timing:
-            start = max(cursor_source, float(item.get("source_start", item.get("video_start", 0.0))))
-            end = min(source_duration, float(item.get("source_end", item.get("video_end", start))))
-            if end <= start + 0.01:
-                continue
-            if start > cursor_source + 0.01:
-                gap = start - cursor_source
-                timeline_target += gap
-                gap_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
-                video_parts.append(render_video_segment(cursor_source, gap, gap, part_index, gap_frames))
-                audio_parts.append(render_gap_audio(cursor_source, gap, part_index))
-                part_index += 1
-            target = max(0.08, float(item["audio_duration"]))
-            timeline_target += target
-            dialogue_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
-            video_parts.append(render_video_segment(start, end - start, target, part_index, dialogue_frames))
-            fitted = work_dir / f"part_{part_index:06d}_audio.wav"
-            fit_audio_to_window(ffmpeg, ffprobe, Path(item["audio_file"]), fitted, target)
-            audio_parts.append(fitted)
-            cursor_source = end
-            part_index += 1
-
-        if cursor_source < source_duration - 0.01:
-            tail = source_duration - cursor_source
-            timeline_target += tail
-            tail_frames, frames_done = next_cumulative_frame_count(timeline_target, frames_done, fps=30)
-            video_parts.append(render_video_segment(cursor_source, tail, tail, part_index, tail_frames))
-            audio_parts.append(render_gap_audio(cursor_source, tail, part_index))
-        if not video_parts or len(video_parts) != len(audio_parts):
-            raise RuntimeError("No valid speech windows found for Hybrid Full Movie Sync")
-
-        joined_video = work_dir / "joined_video.mp4"
-        joined_audio = work_dir / "joined_audio.wav"
-        log(f"🔗 Hybrid parts rendered: {len(video_parts)}/{total_parts} — concatenating video and audio...")
-        concat_video_parts(ffmpeg, video_parts, joined_video, work_dir)
-        concat_audio(ffmpeg, audio_parts, joined_audio, work_dir)
-        mux_audio(ffmpeg, joined_video, joined_audio, video_output)
-        log("✅ Hybrid Full Movie Sync parts joined successfully")
-        extract = subprocess.run(
-            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(video_output),
-             "-map", "0:a:0", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(audio_output)],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-        )
-        if extract.returncode != 0 or not audio_output.is_file():
-            audio_output.unlink(missing_ok=True)
-            raise RuntimeError(f"Hybrid Full Movie Sync audio extraction failed:\n{extract.stderr[-3000:]}")
-    finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
+        check_stop()
+        log("🔗 Joining Hybrid video and PCM audio...")
+        concat_video_parts(ffmpeg, video_parts, video_output, work, frame_counts=counts)
+        concat_audio(ffmpeg, audio_parts, audio_output, work)
+        samples = sum(p.samples for p in parts)
+        if round(probe_wav_duration(ffprobe, audio_output) * 48000) != samples:
+            raise RuntimeError("Hybrid joined audio sample count mismatch")
+        assert_duration_sync(probe_duration(ffprobe, video_output), samples / 48000,
+                             tolerance=1 / 30 + 1 / 48000, stage="Hybrid join")
+        log(f"✅ Hybrid sync: {sum(counts)} frames · {samples} samples · {len(parts)} parts")
+        return sum(counts)
 
 
 
@@ -1342,6 +1388,8 @@ def apply_production_overlays(
     log: LogFn = _noop,
     frame_size: tuple[int, int] = (1920, 1080),
     quality: str = "1080",
+    hybrid_visual: str | None = None,
+    hybrid_frames: int | None = None,
 ) -> Path:
     overlays = dict(overlays or {})
     k = quality_scale(quality)                 # text sizes are set on the 1080 frame
@@ -1409,7 +1457,11 @@ def apply_production_overlays(
     # output. Reset the production pass to the same zero-based clock used by
     # the subtitle FFconcat timeline; otherwise timed PNG overlays can land
     # outside the video timeline, making blur and subtitles appear skipped.
-    graph.append("[0:v]setpts=PTS-STARTPTS[vbase]")
+    base = "setpts=PTS-STARTPTS"
+    if hybrid_visual:
+        # Apply the selected canvas before positioning blur boxes and PNGs.
+        base += f",fps=30,{hybrid_visual}"
+    graph.append(f"[0:v]{base}[vbase]")
     current = "[vbase]"
     blur_strength = max(4, min(40, int(overlays.get("blur_strength", 18))))
     for i, b in enumerate(boxes):
@@ -1475,6 +1527,10 @@ def apply_production_overlays(
         graph.append(f"{current}[{subtitle_idx}:v]overlay=x={subtitle_track['x']}:y={subtitle_track['y']}:"
                      "eof_action=repeat:format=auto[vsubtitle]")
         current = "[vsubtitle]"
+    if hybrid_frames:
+        # A final transparent subtitle packet can outlive the last picture by a frame.
+        graph.append(f"{current}trim=end_frame={hybrid_frames}[bounded]")
+        current = "[bounded]"
     graph.append(f"{current}format={'nv12' if overlay_encoder == 'h264_qsv' else 'yuv420p'}[vout]")
     cmd += ["-filter_complex", ";".join(graph), "-map", "[vout]", "-an"] + _encoder_args(overlay_encoder, quality) + ["-fps_mode", "cfr", "-r", "30", "-video_track_timescale", "30000", "-progress", "pipe:1", "-nostats", "-movflags", "+faststart", str(output_video)]
 
@@ -1546,7 +1602,7 @@ def apply_production_overlays(
         prefix = cmd2[:map_pos] + ["-map", "[vout]", "-an"]
         cmd2 = prefix + _encoder_args("libx264", quality) + ["-fps_mode", "cfr", "-r", "30", "-video_track_timescale", "30000", "-progress", "pipe:1", "-nostats", "-movflags", "+faststart", str(output_video)]
         return_code, stderr_text = run_overlay_with_progress(cmd2, "libx264")
-    if return_code != 0 or not output_video.is_file() or output_video.stat().st_size < 5000:
+    if return_code != 0 or not output_video.is_file() or output_video.stat().st_size == 0:
         raise RuntimeError("Production overlay render failed: " + stderr_text[-3000:])
     log(f"🎨 Overlay output ready | {output_video.name} | {output_video.stat().st_size / (1024 * 1024):.1f} MiB")
     return output_video
@@ -1928,10 +1984,10 @@ class EdgeSmartSync:
             self.log(f"✂️ Short pauses: Edge TTS silence trimmed · voice {tts_total / 60:.1f} → {cursor / 60:.1f} min (~0.25 s between lines; picture never cut for it)")
         if self.full_movie_dub:
             self.log("🔗 Hybrid Full Movie Sync — retiming dialogue windows only; preserving all other scenes...")
-            render_full_movie_sync(
+            hybrid_frames = render_full_movie_sync(
                 self.ffmpeg, self.ffprobe, source, timing, paths.synced_video_noaudio,
                 paths.voice, encoder=encoder, quality=self.video_quality,
-                log=self.log,
+                log=self.log, should_stop=self.should_stop,
             )
         else:
             self.log("🔗 Timestamp audio parts concat...")
@@ -1979,21 +2035,25 @@ class EdgeSmartSync:
             out_plan["subtitle_srt"] = track["srt"]
             atomic_write_json(paths.plan, out_plan)
         if render_overlays.get("_subtitle_png_track") or self.overlays.get("blur_boxes") or str(self.overlays.get("title_text") or "").strip() or str(self.overlays.get("logo_path") or "").strip() or str(self.overlays.get("extra_text") or "").strip():
-            requested_mode = self.hybrid_overlay_mode
-            overlay_mode = ("compatibility" if self.full_movie_dub else "standard") if requested_mode == "auto" else requested_mode
-            self.log(f"🎨 Production overlay pass — mode={overlay_mode} | Blur / Title PNG / Logo...")
             overlay_input = paths.synced_video_noaudio
-            if self.full_movie_dub and overlay_mode == "compatibility":
-                overlay_input = normalize_hybrid_overlay_input(
-                    self.ffmpeg, overlay_input, paths.work / "hybrid_overlay_cfr30.mp4",
-                    encoder, self.video_quality, self.log,
-                )
+            visual = None
+            if self.full_movie_dub:
+                visual, _ = _visual_filters(self.mirror_video, self.zoom_factor, layout)
+                if self.hybrid_overlay_mode == "compatibility":
+                    overlay_input = normalize_hybrid_overlay_input(
+                        self.ffmpeg, overlay_input, paths.work / "hybrid_overlay_cfr30.mp4",
+                        encoder, self.video_quality, self.log, visual=visual,
+                    )
+                    visual = None
+            mode = "single-pass canvas + overlays" if visual else "overlays"
+            self.log(f"🎨 Production overlay pass — {mode} | Blur / Title PNG / Logo...")
             video_for_mux = apply_production_overlays(
                 self.ffmpeg, overlay_input, paths.decorated_video_noaudio,
                 render_overlays, encoder, paths.work, self.log, frame_size=(layout["cw"], layout["ch"]),
-                quality=self.video_quality,
+                quality=self.video_quality, hybrid_visual=visual,
+                hybrid_frames=hybrid_frames if self.full_movie_dub else None,
             )
-        # Pre-mux gate: do not let -shortest silently hide a long-video timing error.
+        # Check both streams before encoding AAC, without truncating either stream.
         pre_mux_video = probe_duration(self.ffprobe, video_for_mux)
         pre_mux_audio = probe_wav_duration(self.ffprobe, paths.voice)
         mux_audio_path = paths.voice

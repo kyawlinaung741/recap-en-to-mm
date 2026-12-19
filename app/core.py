@@ -1012,12 +1012,79 @@ def normalize_hybrid_overlay_input(
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(input_video),
         "-an", "-filter_complex", graph, "-map", "[vout]",
         *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
-        "-video_track_timescale", "30000", "-movflags", "+faststart", str(output_video),
+        "-video_track_timescale", "30000", "-progress", "pipe:1", "-nostats",
+        "-movflags", "+faststart", str(output_video),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if result.returncode != 0 or not output_video.is_file() or output_video.stat().st_size == 0:
+    import tempfile
+    import time as _time
+
+    total_duration = 0.0
+    try:
+        ffprobe_name = "ffprobe.exe" if Path(ffmpeg).suffix.lower() == ".exe" else "ffprobe"
+        ffprobe_path = Path(ffmpeg).with_name(ffprobe_name)
+        if not ffprobe_path.is_file():
+            ffprobe_path = Path(shutil.which(ffprobe_name) or ffprobe_name)
+        total_duration = max(0.001, probe_duration(str(ffprobe_path), input_video))
+    except Exception as exc:
+        # Progress reporting must never prevent the actual normalization.
+        log(f"⚠️ Hybrid Overlay Input duration probe unavailable; continuing with elapsed-time logs: {exc}")
+
+    started = _time.monotonic()
+    last_logged_percent = -5
+    last_logged_at = started
+    last_out_seconds = 0.0
+    log(f"🔧 Hybrid Overlay Input started | encoder={encoder} | input={input_video.name}")
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as err_file:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=err_file,
+            text=True, encoding="utf-8", errors="replace", bufsize=1,
+        )
+        if proc.stdout is not None:
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                if key == "out_time_ms":
+                    try:
+                        last_out_seconds = max(0.0, int(value) / 1_000_000.0)
+                    except ValueError:
+                        pass
+                elif key == "progress":
+                    now = _time.monotonic()
+                    elapsed = now - started
+                    if total_duration > 0:
+                        percent = min(100, int(last_out_seconds * 100 / total_duration))
+                        if percent >= last_logged_percent + 5 or now - last_logged_at >= 10:
+                            speed = last_out_seconds / elapsed if elapsed > 0 else 0.0
+                            log(
+                                f"🔧 Hybrid Overlay Input progress {percent:3d}% | "
+                                f"{last_out_seconds:.1f}/{total_duration:.1f}s | "
+                                f"elapsed={elapsed:.0f}s | speed={speed:.2f}x | encoder={encoder}"
+                            )
+                            last_logged_percent = percent
+                            last_logged_at = now
+                    elif now - last_logged_at >= 10:
+                        log(
+                            f"🔧 Hybrid Overlay Input still running | elapsed={elapsed:.0f}s | "
+                            f"processed={last_out_seconds:.1f}s | encoder={encoder}"
+                        )
+                        last_logged_at = now
+            proc.stdout.close()
+        return_code = proc.wait()
+        err_file.seek(0)
+        stderr_text = err_file.read()
+    elapsed = _time.monotonic() - started
+    if return_code == 0:
+        log(
+            f"✅ Hybrid Overlay Input ended | elapsed={elapsed:.1f}s | "
+            f"processed={last_out_seconds:.1f}s | encoder={encoder}"
+        )
+    else:
+        log(f"❌ Hybrid Overlay Input failed | exit={return_code} | elapsed={elapsed:.1f}s | encoder={encoder}")
+    if return_code != 0 or not output_video.is_file() or output_video.stat().st_size == 0:
         output_video.unlink(missing_ok=True)
-        raise RuntimeError(f"Hybrid compatibility video normalization failed:\n{result.stderr[-4000:]}")
+        raise RuntimeError(f"Hybrid compatibility video normalization failed:\n{stderr_text[-4000:]}")
     return output_video
 
 

@@ -320,24 +320,6 @@ def spoken_text(text: str) -> str:
         return re.sub(r"\s+", " ", bare).strip()
     return value
 
-_GRADE_PRONUNCIATIONS = {
-    "SS": "အက်စ်အက်စ်",
-    "S": "အက်စ်",
-    "A": "အေ",
-    "B": "ဘီ",
-    "C": "စီ",
-}
-
-
-def normalize_grade_pronunciation(text: str) -> str:
-    """Expand standalone uppercase grade/letter labels before TTS only."""
-    value = str(text or "")
-    # Keep normal English words intact; this function is called only for the
-    # TTS request, so subtitle/source text keeps its original spelling.
-    grade_pattern = re.compile(r"(?<![A-Za-z])(?:SS|S|A|B|C)(?![A-Za-z])")
-    return grade_pattern.sub(lambda match: _GRADE_PRONUNCIATIONS[match.group(0)], value)
-
-
 
 def without_english(text: str) -> str:
     """Last try for a line Edge TTS gave no audio for: the English words left out."""
@@ -1772,7 +1754,7 @@ class EdgeSmartSync:
         else:
             engine = EdgeTTSEngine(ffmpeg=self.ffmpeg, work_dir=paths.work / "edge_tts_temp",
                                    rate=self.edge_tts_rate, pitch=self.edge_tts_pitch, log=self.log)
-            fingerprint_voice = self.voice + "|edge-tts-v1|pron-v2|rate=" + self.edge_tts_rate + "|pitch=" + self.edge_tts_pitch
+            fingerprint_voice = self.voice + "|edge-tts-v1|plain-v1|rate=" + self.edge_tts_rate + "|pitch=" + self.edge_tts_pitch
         checkpoint["tts_provider"] = provider
 
         from parallel_pipeline import run_ordered_pipeline
@@ -1807,7 +1789,7 @@ class EdgeSmartSync:
             else:
                 self.progress(idx - 1, len(segments), f"{tts_label} {idx}/{len(segments)}")
                 self.log(f"🗣️ [{idx}/{len(segments)}] {base} generate via {tts_label}")
-                speak = normalize_grade_pronunciation(spoken_text(seg["narration"]))
+                speak = spoken_text(seg["narration"])
                 try:
                     try:
                         produced = engine.generate_channel99_voice(speak, self.voice)

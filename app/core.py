@@ -1185,10 +1185,15 @@ def render_full_movie_sync(ffmpeg: str, ffprobe: str, source: Path,
         if abs(factor - 1.0) < 1e-7:
             vf = "setpts=PTS-STARTPTS"
         else:
-            vf = f"setpts={factor:.9f}*(PTS-STARTPTS),trim=duration={target:.6f},setpts=PTS-STARTPTS"
+            # The absolute sample-clock allocator below owns the output length.
+            # Do not trim by the floating-point target here: when target*30 is
+            # halfway between frame counts, a per-part trim can discard the
+            # boundary frame selected by the cumulative CFR clock. Repeating
+            # that rounding across thousands of parts causes gradual drift.
+            vf = f"setpts={factor:.9f}*(PTS-STARTPTS),setpts=PTS-STARTPTS"
         cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                "-ss", f"{start:.6f}", "-t", f"{source_duration_part:.6f}", "-i", str(source),
-               "-an", "-vf", vf, "-t", f"{target:.6f}", "-frames:v", str(frame_count),
+               "-an", "-vf", vf, "-frames:v", str(frame_count),
                *_encoder_args(encoder, quality), "-fps_mode", "cfr", "-r", "30",
                "-video_track_timescale", "30000", "-movflags", "+faststart", str(output)]
         run_checked(cmd, f"video part {index}", output)

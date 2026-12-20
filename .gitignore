@@ -15,3 +15,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .venv*/
+
+/PC-Inbox/*
+!/PC-Inbox/README.md

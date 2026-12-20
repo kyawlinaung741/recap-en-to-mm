@@ -30,7 +30,11 @@ final class LayoutEditor {
     int current=0, generation;
     final java.util.concurrent.ExecutorService decoder=java.util.concurrent.Executors.newSingleThreadExecutor();
 
-    LayoutEditor(Studio studio){
+    final Handset phone;
+    final JSONObject target;
+    LayoutEditor(Studio studio){this(studio,null);}
+    LayoutEditor(Studio studio,Handset mode){
+        phone=mode;target=mode==null?studio.layout:mode.layout;
         s=studio;m=s.m;
         dialog=new Dialog(m,android.R.style.Theme_Material_NoActionBar);
         root=s.box();tools=s.box();stage=new Stage();
@@ -41,7 +45,7 @@ final class LayoutEditor {
     }
     void open(){
         try{
-            opts=s.options();
+            opts=phone==null?s.options():phone.options();
             split="split".equals(opts.optString("mode"));
             if(split){
                 layer("split",.5f,.86f,42,100);
@@ -78,10 +82,10 @@ final class LayoutEditor {
             add(new RectF(.2f,.38f,.8f,.62f));select(layers.size()-1);
         });
         small(bar,"Reset",v->{
-            for(String key:new ArrayList<>(values.keySet()))s.layout.remove(key);
-            for(String key:positions.keySet())s.layout.remove(key+"Pos");
-            if(!split)s.layout.remove("boxes");
-            dialog.dismiss();new LayoutEditor(s).open();
+            for(String key:new ArrayList<>(values.keySet()))target.remove(key);
+            for(String key:positions.keySet())target.remove(key+"Pos");
+            if(!split)target.remove("boxes");
+            dialog.dismiss();new LayoutEditor(s,phone).open();
         });
         small(bar,"Apply ✓",v->save());
         root.addView(bar);
@@ -158,13 +162,13 @@ final class LayoutEditor {
         try{
             for(String k:positions.keySet()){
                 PointF p=positions.get(k);
-                s.layout.put(k+"Pos",new JSONArray().put(p.x).put(p.y));
+                target.put(k+"Pos",new JSONArray().put(p.x).put(p.y));
             }
-            for(String k:values.keySet())s.layout.put(k,values.get(k).intValue());
+            for(String k:values.keySet())target.put(k,values.get(k).intValue());
             if(!split){
                 JSONArray boxes=new JSONArray();
                 for(RectF b:masks)boxes.put(new JSONArray().put(b.left).put(b.top).put(b.width()).put(b.height()));
-                s.layout.put("boxes",boxes);
+                target.put("boxes",boxes);
             }
             dialog.dismiss();
         }catch(Exception e){s.failure(e);}

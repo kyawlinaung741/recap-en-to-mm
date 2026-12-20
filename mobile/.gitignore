@@ -2,3 +2,4 @@
 *.idsig
 logo.png
 *.jks
+native/out/

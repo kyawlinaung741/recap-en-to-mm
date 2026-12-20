@@ -28,6 +28,7 @@ public class Main extends Activity {
     EditText duration, from, until;
     Button audioPick, share;
     Studio studio;
+    Handset phone;
     long chunkUs, trimStart, trimEnd;
     boolean silent, oneFile;
 
@@ -117,7 +118,7 @@ public class Main extends Activity {
         pick=button("＋   ဗီဒီယိုရွေးပါ",false); row(pick,dp(54),10);
         pick.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("video/mp4").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),1));
-        label("PC Batch အတွက် MP4 အများကြီး ရွေးနိုင်ပါတယ်။",13,MUTED,8);
+        label("Batch အတွက် MP4 အများကြီး ရွေးနိုင်ပါတယ်။",13,MUTED,8);
         label("တစ်ပိုင်းစာ ကြာချိန်",16,WHITE,24);
         presets=new LinearLayout(this); row(presets,dp(50),10);
         for(int n:new int[]{30,60,180,300}){
@@ -132,7 +133,11 @@ public class Main extends Activity {
         duration=number("စိတ်ကြိုက် စက္ကန့် (5–7200)");
         studio=new Studio(this);
         column.post(studio::startup);
-        Button remote=button("PC Studio   •   AI အသံပြန်သွင်းမယ်",true);
+        phone=new Handset(studio);
+        Button localMode=button("Standalone   •   ဖုန်းတစ်လုံးတည်း",true);
+        row(localMode,dp(56),16);
+        localMode.setOnClickListener(v->{if(!busy){player.pause();phone.open();}});
+        Button remote=button("PC Boost   •   လက်တော့ပ်နဲ့ ချိတ်မယ်",false);
         row(remote,dp(56),20);
         remote.setOnClickListener(v->{
             if(!busy){player.pause(); studio.open();}
@@ -189,6 +194,7 @@ public class Main extends Activity {
         }
         if(selected.isEmpty()&&data.getData()!=null)selected.add(data.getData());
         if(selected.isEmpty())return;
+        for(Uri u:selected)try{getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}
         batch.clear();batch.addAll(selected);
         source=batch.get(0); player.setVisibility(View.VISIBLE); player.setVideoURI(source);
         pick.setText(batch.size()+" MP4   •   ပြောင်းရွေးမယ်"); status.setText("Movies / Recap Myanmar");
@@ -202,7 +208,7 @@ public class Main extends Activity {
         if(on)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
-    protected void onDestroy(){cancel=true;if(studio!=null)studio.close(); player.stopPlayback(); super.onDestroy();}
+    protected void onDestroy(){cancel=true;if(phone!=null)phone.dialog.dismiss();if(studio!=null)studio.close(); player.stopPlayback(); super.onDestroy();}
 
     void split(){
         MediaExtractor video=new MediaExtractor(), audio=new MediaExtractor();

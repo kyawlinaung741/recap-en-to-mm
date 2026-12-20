@@ -60,7 +60,7 @@ final class Studio {
         dialog.setContentView(scroll);
         dialog.setOnDismissListener(d->progressStop());
         button(panel,"‹   Recap Studio",false,v->dialog.dismiss());
-        label(panel,"PC STUDIO    /    AUTO",20);
+        label(panel,"PC BOOST    /    AUTO",20);
         label(panel,"START-AUTO.bat က AUTO ကုဒ်ကို တစ်ခါထည့်ပါ။ LAN မရရင် Cloudflare မှတစ်ဆင့် ပို့ပါမယ်။ လျှို့ဝှက်ဖိုင်တွေ မသုံးပါနဲ့။",14);
         code=new EditText(m);
         saved=pairStore.read();
@@ -149,6 +149,7 @@ final class Studio {
             previewIndex=0;
             new LayoutEditor(this).open();
         });
+        button(panel,"PC-Inbox   •   လက်တော့ပ်ထဲက ဖိုင်ရွေးမယ်",true,v->browsePC());
         upload=button(panel,"PC ဆီပို့ပြီး စမယ်",true,v->confirm());
     }
 
@@ -188,6 +189,7 @@ final class Studio {
                 });
                 m.runOnUiThread(()->{
                     logoImage=b;
+                    if(m.phone!=null&&m.phone.dialog.isShowing())((CheckBox)m.phone.fields.get("logo")).setChecked(true);
                     ((CheckBox)inputs.get("logo")).setChecked(true);
                     Toast.makeText(m,"Logo ✓",Toast.LENGTH_SHORT).show();
                 });
@@ -238,6 +240,36 @@ final class Studio {
         closed=true;progressStop();dialog.dismiss();
         if(callback!=null)connectivity.unregisterNetworkCallback(callback);
     }
+    void browsePC(){
+        run(c->c.call("/inbox",null,null),o->{
+            JSONArray files=o.getJSONArray("videos");
+            if(files.length()==0){
+                new AlertDialog.Builder(m).setMessage("PC-Inbox ဖိုင်တွဲထဲကို ဗီဒီယိုထည့်ပြီး ပြန်ရွေးပါ။").setPositiveButton("OK",null).show();return;
+            }
+            String[] labels=new String[files.length()];
+            boolean[] pick=new boolean[labels.length];
+            for(int i=0;i<labels.length;i++){
+                JSONObject f=files.getJSONObject(i);
+                labels[i]=f.getString("name")+"  •  "+f.getLong("size")/1048576+" MB";
+            }
+            new AlertDialog.Builder(m).setTitle("PC Boost  /  "+inputsMode())
+                .setMultiChoiceItems(labels,pick,(d,i,yes)->pick[i]=yes)
+                .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,w)->{
+                    try{
+                        JSONArray ids=new JSONArray();
+                        for(int i=0;i<pick.length;i++)if(pick[i])ids.put(files.getJSONObject(i).getString("id"));
+                        if(ids.length()==0||ids.length()>100){Toast.makeText(m,"Select 1–100",Toast.LENGTH_SHORT).show();return;}
+                        JSONObject opts=options();android.graphics.Bitmap logo=logoImage;
+                        scroll.scrollTo(0,0);
+                        run(c->{
+                            c.attachLogo(opts,logo);
+                            return c.call("/boost",new JSONObject().put("options",opts).put("ids",ids),null);
+                        },this::show);
+                    }catch(Exception e){failure(e);}
+                }).show();
+        });
+    }
+    String inputsMode(){return ((Spinner)inputs.get("mode")).getSelectedItem().toString();}
     void confirm(){
         if(m.source==null){progress.setText("ပင်မစာမျက်နှာမှာ MP4 ရွေးပါ");scroll.scrollTo(0,0);return;}
         try{

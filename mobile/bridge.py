@@ -134,6 +134,26 @@ def settings(data):
     )
 
 
+def inbox():
+    """Expose opaque identifiers, never accept a filesystem path from a client."""
+    base = ROOT / "PC-Inbox"
+    if not base.is_dir() or base.is_symlink() or base.resolve().parent != ROOT.resolve():
+        return {}
+    result = {}
+    for path in sorted(base.iterdir()):
+        if path.suffix.lower() not in {".mp4",".m4v",".mkv",".mov",".webm"}:
+            continue
+        try:
+            if path.is_symlink() or not path.is_file() or path.resolve().parent != base.resolve():
+                continue
+            st = path.stat()
+            fp = f"{path.name}|{st.st_size}|{st.st_mtime_ns}"
+            result[hashlib.sha256(fp.encode()).hexdigest()] = path
+        except OSError:
+            continue
+    return result
+
+
 class Studio:
     def __init__(self, batch=None):
         self.batch = batch
@@ -147,6 +167,7 @@ class Studio:
         self.plan = None
         self.folder = None
         self.options = {}
+        self.library_id = None
 
     def status(self):
         with self.lock:
@@ -298,7 +319,9 @@ class Studio:
 
     def process(self):
         o = self.options
-        src = self.folder / "source.mp4"
+        src = inbox()[self.library_id] if self.library_id else self.folder / "source.mp4"
+        if self.library_id:
+            print("PC Boost:", src.name, "->", self.folder, flush=True)
         ff, probe = tool("ffmpeg"), tool("ffprobe")
         if o["mode"] == "split":
             def progress(fraction, label):
@@ -354,6 +377,26 @@ class Batch:
         with self.lock:
             self.items[job.folder.name] = job
         return self.status(job.folder.name)
+
+    def boost(self, body):
+        available = inbox()
+        opts = settings(body["options"])
+        ids = body["ids"]
+        if not isinstance(ids,list) or not 1 <= len(ids) <= 100 or any(i not in available for i in ids):
+            raise ValueError("Refresh PC-Inbox")
+        with self.lock:
+            for key in dict.fromkeys(ids):
+                fingerprint = key+"-"+opts["mode"]+"-"+opts["source_language"]
+                job_id = "boost-"+hashlib.sha256(fingerprint.encode()).hexdigest()[:24]
+                if job_id in self.items and self.items[job_id].state in ("running","queued","review"):
+                    continue
+                directory = ROOT / "jobs/mobile" / job_id
+                directory.mkdir(parents=True,exist_ok=True)
+                job = Studio(self)
+                job.library_id = key
+                job.accept(directory, {"name":available[key].name}, opts.copy())
+                self.items[job_id] = job
+        return self.status(job_id)
 
     def get(self, key):
         with self.lock:
@@ -505,6 +548,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"web":getattr(self.server,"web","") if self.server.context else ""})
             if self.command == "GET" and (self.path == "/status" or self.path.startswith("/status/")):
                 return self.reply(batch.status(self.path[8:]))
+            if self.command == "GET" and self.path == "/inbox":
+                return self.reply(dict(videos=[dict(id=k,name=p.name,size=p.stat().st_size)
+                                              for k,p in inbox().items()]))
+            if self.command == "POST" and self.path == "/boost" and 0 < length <= 65536:
+                return self.reply(batch.boost(json.loads(self.rfile.read(length))))
             if self.command == "GET" and self.path == "/completed":
                 return self.reply(batch.downloads())
             if self.command == "GET" and self.path.startswith(("/files/","/slice/")):

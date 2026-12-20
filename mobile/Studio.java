@@ -19,6 +19,13 @@ import org.json.*;
 
 final class Studio {
     final Main m;
+    final JSONObject layout=new JSONObject();
+    android.graphics.Bitmap logoImage;
+
+    String uploading="";
+    int previewIndex;
+    volatile boolean stopUploads;
+    Button stopBatch;
     final Dialog dialog;
     final LinearLayout panel, fields, results;
     final ScrollView scroll;
@@ -42,8 +49,8 @@ final class Studio {
         dialog.setContentView(scroll);
         dialog.setOnDismissListener(d->progressStop());
         button(panel,"‹   Recap Studio",false,v->dialog.dismiss());
-        label(panel,"PC STUDIO    /    Wi-Fi",20);
-        label(panel,"PC မှာ mobile/PC-Bridge.bat ဖွင့်ပြီး ကုဒ်ထည့်ပါ။ ကိုယ်ပိုင် Wi-Fi တစ်ခုတည်း သုံးပါ။",14);
+        label(panel,"PC STUDIO    /    LAN + VPN",20);
+        label(panel,"PC မှာ mobile/PC-Bridge.bat ဖွင့်ပြီး ကုဒ်ထည့်ပါ။ Wi-Fi မတူရင် Tailscale IP ကုဒ်သုံးပါ။",14);
         code=new EditText(m);
         code.setHint("IP   PIN   TOKEN");
         code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -51,6 +58,8 @@ final class Studio {
         panel.addView(code);
         button(panel,"ချိတ်ဆက်မယ်  /  Refresh",false,v->refresh());
         progress=label(panel,"",15);
+        stopBatch=button(panel,"နောက်ထပ်ဖိုင်ပို့တာ ရပ်မယ်",false,v->stopUploads=true);
+        stopBatch.setVisibility(View.GONE);
         results=box();panel.addView(results);
         fields=box();panel.addView(fields);
         label(fields,"01    /    Video",18);
@@ -77,7 +86,10 @@ final class Studio {
         choice("position","စာတန်းနေရာ • အပေါ်ကနေ %","92","80","65","50","20");
         check("bold","စာလုံးအထူ",false);
         choice("blur","မူရင်းစာတန်း ဖုံးရန် blur","off","top","bottom");
-        check("logo","PC ရှိ mobile/logo.png ထည့်မယ်",false);
+        check("logo","Logo ထည့်မယ် (မရွေးရင် PC mobile/logo.png)",false);
+        button(fields,"ဖုန်းထဲက Logo ရွေးမယ်",false,v->m.startActivityForResult(
+            new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),3));
+        check("subBox","စာတန်းနောက်ခံ",true);
         choice("speed","Smart Sync • အမြန်ဆုံး %","150","100","125","175","200");
         choice("slow","Smart Sync • အနှေးအတွက် ကြာချိန် %","135","100","120","150","175","200");
         check("smooth","Smooth freeze",false);
@@ -91,6 +103,9 @@ final class Studio {
         label(fields,"ပင်မစာမျက်နှာက ကြာချိန်ကို သုံးပါမယ်။",14);
         check("smart","စကားပြောနားတဲ့နေရာမှာ ဖြတ်မယ်",true);
         check("label","Part နံပါတ်ထည့်မယ်",false);
+        input("partTemplate","Part {n}   /   အပိုင်း {mm} / {total}");
+        check("partBox","Part နောက်ခံ",true);
+        check("textBox","စာသား နောက်ခံ",true);
         while(fields.getChildCount()>common){
             View child=fields.getChildAt(common);fields.removeViewAt(common);splitFields.addView(child);
         }
@@ -104,6 +119,11 @@ final class Studio {
             public void onNothingSelected(AdapterView<?> a){}
         });
         label(fields,"မူရင်း MP4 ကို PC ဆီ ပို့ပါမယ်။ Dub အတွက် Gemini နဲ့ အသံဝန်ဆောင်မှုတွေ သုံးပါမယ်။ API ကြေး ကျနိုင်ပါတယ်။",14);
+        button(panel,"Overlay Editor   /   နေရာရွှေ့မယ်",false,v->{
+            if(m.batch.isEmpty()){Toast.makeText(m,"MP4 ရွေးပါ",Toast.LENGTH_SHORT).show();return;}
+            previewIndex=0;
+            new LayoutEditor(this).open();
+        });
         upload=button(panel,"PC ဆီပို့ပြီး စမယ်",true,v->confirm());
     }
 
@@ -132,6 +152,29 @@ final class Studio {
     void input(String key,String hint){
         EditText e=new EditText(m);e.setHint(hint);fields.addView(e);inputs.put(key,e);
     }
+    void logo(Uri uri){
+        new Thread(()->{
+            try{
+                android.graphics.ImageDecoder.Source source=android.graphics.ImageDecoder.createSource(m.getContentResolver(),uri);
+                android.graphics.Bitmap b=android.graphics.ImageDecoder.decodeBitmap(source,(decoder,info,src)->{
+                    decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int n=Math.max(info.getSize().getWidth(),info.getSize().getHeight());
+                    decoder.setTargetSampleSize(Math.max(1,(n+511)/512));
+                });
+                m.runOnUiThread(()->{
+                    logoImage=b;
+                    ((CheckBox)inputs.get("logo")).setChecked(true);
+                    Toast.makeText(m,"Logo ✓",Toast.LENGTH_SHORT).show();
+                });
+            }catch(Exception e){m.runOnUiThread(()->failure(e));}
+        }).start();
+    }
+    String name(Uri uri){
+        try(android.database.Cursor cur=m.getContentResolver().query(uri,new String[]{"_display_name"},null,null,null)){
+            if(cur!=null&&cur.moveToFirst())return cur.getString(0);
+        }catch(Exception ignored){}
+        return "Video";
+    }
     JSONObject options() throws JSONException {
         JSONObject o=new JSONObject();
         for(String key:inputs.keySet()){
@@ -140,6 +183,10 @@ final class Studio {
             else if(v instanceof Spinner)o.put(key,((Spinner)v).getSelectedItem().toString());
             else o.put(key,((EditText)v).getText().toString());
         }
+        for(Iterator<String> i=layout.keys();i.hasNext();){
+            String key=i.next();o.put(key,layout.get(key));
+        }
+        if("split".equals(o.getString("mode")))o.put("logo",false);
         return o.put("seconds",o.getString("mode").equals("split")?m.partSeconds():60);
     }
     void open(){dialog.show();scroll.scrollTo(0,0);if(!active&&!code.getText().toString().isEmpty())refresh();}
@@ -149,12 +196,37 @@ final class Studio {
         if(m.source==null){progress.setText("ပင်မစာမျက်နှာမှာ MP4 ရွေးပါ");scroll.scrollTo(0,0);return;}
         try{
             JSONObject opts=options();
-            Uri src=m.source;
+            List<Uri> sources=new ArrayList<>(m.batch);
+            android.graphics.Bitmap logo=opts.optBoolean("logo")?logoImage:null;
             new AlertDialog.Builder(m).setTitle("Start  /  "+opts.getString("mode"))
-                .setMessage("PC မှာ အလုပ်အသစ် စမယ်။ အရင်ဖိုင်တွေကို PC မှာ ဆက်သိမ်းထားပါမယ်။")
+                .setMessage("MP4 × "+sources.size()+"  •  အားလုံးကို ဆက်တင်တူတူနဲ့ PC ဆီ ပို့ပါမယ်။")
                 .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,w)->{
                     scroll.scrollTo(0,0);
-                    run(c->c.call("/upload",opts,src),this::show);
+                    stopUploads=false;
+                    stopBatch.setVisibility(View.VISIBLE);
+                    run(c->{
+                        JSONObject state=c.call("/status",null,null);
+                        if(!state.has("jobs"))throw new IOException("Update PC Bridge to v0.3");
+                        c.attachLogo(opts,logo);
+                        int i=0,failed=0;
+                        for(Uri src:sources){
+                            if(stopUploads||closed)break;
+                            uploading=(++i)+"/"+sources.size()+"  ";
+                            try{
+                                state=c.call("/upload",opts.put("name",name(src)),src);
+                            }catch(Exception e){
+                                failed++;
+                                String warning=uploading+name(src)+" "+e.getMessage();
+                                m.runOnUiThread(()->Toast.makeText(m,warning,Toast.LENGTH_LONG).show());
+                                if(e instanceof java.net.ConnectException||e instanceof SSLException)throw e;
+                            }
+                        }
+                        uploading="";
+                        return state.put("failed",failed);
+                    },o->{
+                        show(o);
+                        if(o.optInt("failed")>0)progress.append(" • Upload failed: "+o.optInt("failed"));
+                    });
                 }).show();
         }catch(Exception e){Toast.makeText(m,"ကြာချိန် 5–7200 စက္ကန့် သုံးပါ",Toast.LENGTH_LONG).show();}
     }
@@ -176,16 +248,22 @@ final class Studio {
             }catch(Exception e){m.runOnUiThread(()->{finish();failure(e);});}
         }).start();
     }
-    void finish(){dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);active=false;code.setEnabled(true);upload.setEnabled(true);}
+    void finish(){stopBatch.setVisibility(View.GONE);uploading="";dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);active=false;code.setEnabled(true);upload.setEnabled(true);}
     void failure(Exception e){
         progress.setText("မအောင်မြင်ပါ • "+e.getClass().getSimpleName()+" "+e.getMessage()+"\nPC၊ ကုဒ်နဲ့ Wi-Fi စစ်ပြီး Refresh နှိပ်ပါ။");
     }
-    void refresh(){run(c->c.call("/status",null,null),this::show);}
+    void refresh(){String path=job.isEmpty()?"/status":"/status/"+job;run(c->c.call(path,null,null),this::show);}
     void action(String op){
         try{
             JSONObject cmd=new JSONObject().put("op",op).put("job",job);
-            if(op.equals("resume")&&current.equals("review"))cmd.put("options",options());
-            run(c->c.call("/action",cmd,null),o->refresh());
+            if(op.equals("apply")){
+                cmd.put("op","resume");cmd.put("options",options());
+            }
+            android.graphics.Bitmap logo=logoImage;
+            run(c->{
+                if(cmd.has("options"))c.attachLogo(cmd.getJSONObject("options"),logo);
+                return c.call("/action",cmd,null);
+            },o->refresh());
         }catch(Exception e){failure(e);}
     }
     void show(JSONObject s)throws Exception{
@@ -194,12 +272,52 @@ final class Studio {
         job=id; current=s.getString("state");
         progress.setText("PC  •  "+current+"  "+s.optString("message"));
         results.removeAllViews();
-        boolean busy=current.equals("running")||current.equals("uploading");
-        upload.setEnabled(!busy);
+        JSONArray jobs=s.optJSONArray("jobs");
+
+        if(jobs!=null&&jobs.length()>0){
+            ArrayList<String> titles=new ArrayList<>(),ids=new ArrayList<>();
+            int focus=0;
+            for(int i=0;i<jobs.length();i++){
+                JSONObject entry=jobs.getJSONObject(i);
+                String key=entry.getString("job"),state=entry.getString("state");
+
+                if(key.equals(job))focus=i;
+                titles.add((i+1)+"  "+state+"  •  "+entry.getString("name"));ids.add(key);
+            }
+            button(results,"Batch ("+jobs.length()+")  ▾  "+titles.get(focus),false,v->{
+                progressStop();
+                new AlertDialog.Builder(m).setTitle("Batch queue").setItems(titles.toArray(new String[0]),(d,k)->{
+                    if(!ids.get(k).equals(job))line=0;
+                    job=ids.get(k);refresh();
+                }).setOnCancelListener(d->refresh()).show();
+            });
+        }
+        if(jobs!=null&&jobs.length()>1)button(results,"↓   Batch   /   ပြီးတဲ့ဖိုင်အားလုံး",false,v->run(c->{
+            JSONArray done=c.call("/completed",null,null).getJSONArray("completed");
+            int count=0;
+            for(int i=0;i<done.length();i++){
+                JSONObject entry=done.getJSONObject(i);
+                JSONArray list=entry.getJSONArray("files");
+                for(int k=0;k<list.length();k++){
+                    String key=entry.getString("job");
+                    c.download(key,k,key+"_"+list.getString(k));count++;
+                }
+            }
+            return new JSONObject().put("count",count);
+        },o->progress.setText("Download / Recap Myanmar  •  "+o.getInt("count")+" files")));
+        boolean busy=current.equals("running")||current.equals("queued")||current.equals("uploading");
         if(busy){
             button(results,"ရပ်မယ်",false,v->action("stop"));
             if(dialog.isShowing())progress.postDelayed(poll,3000);
             return;
+        }
+        if(s.optBoolean("review")||"split".equals(s.optString("mode"))){
+            button(results,"လက်ရှိဆက်တင်နဲ့ ပြန်ထုတ်မယ်",false,v->{
+                if(!s.optString("mode").equals(((Spinner)inputs.get("mode")).getSelectedItem().toString())){
+                    Toast.makeText(m,"Select mode: "+s.optString("mode"),Toast.LENGTH_SHORT).show();return;
+                }
+                action("apply");
+            });
         }
         if(s.optBoolean("review")){
             button(results,"စာသားပြင်မယ်  /  Edit narration",false,v->edit(line));
@@ -301,6 +419,13 @@ final class Studio {
                 }
             }
         }
+        void attachLogo(JSONObject opts,android.graphics.Bitmap logo)throws Exception{
+            if(logo==null||!opts.optBoolean("logo"))return;
+            ByteArrayOutputStream png=new ByteArrayOutputStream();
+            logo.compress(android.graphics.Bitmap.CompressFormat.PNG,100,png);
+            String id=call("/logo",new JSONObject().put("png",Base64.encodeToString(png.toByteArray(),Base64.NO_WRAP)),null).getString("id");
+            opts.put("logoID",id);
+        }
         JSONObject call(String path,JSONObject data,Uri source)throws Exception{
             HttpsURLConnection c=connect(path);
             try{
@@ -315,7 +440,7 @@ final class Studio {
                             if(size<12||size>8589934592L)throw new IOException("Use a local MP4 up to 8 GB");
                             c.setFixedLengthStreamingMode(size);
                             try(InputStream in=fd.createInputStream();OutputStream out=c.getOutputStream()){
-                                transfer(in,out,size,"Upload");
+                                transfer(in,out,size,uploading+"Upload");
                             }
                         }
                     }else{

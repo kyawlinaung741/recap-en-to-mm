@@ -22,6 +22,7 @@ public class Main extends Activity {
     int seconds=60;
     boolean busy;
     volatile boolean cancel;
+    final java.util.ArrayList<Uri> batch=new java.util.ArrayList<>();
     Uri source, replacement, lastOutput;
     CheckBox mute, single;
     EditText duration, from, until;
@@ -115,7 +116,8 @@ public class Main extends Activity {
         info=label("MP4  •  H.264 / H.265",14,MUTED,10);
         pick=button("＋   ဗီဒီယိုရွေးပါ",false); row(pick,dp(54),10);
         pick.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE).setType("video/mp4"),1));
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("video/mp4").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),1));
+        label("PC Batch အတွက် MP4 အများကြီး ရွေးနိုင်ပါတယ်။",13,MUTED,8);
         label("တစ်ပိုင်းစာ ကြာချိန်",16,WHITE,24);
         presets=new LinearLayout(this); row(presets,dp(50),10);
         for(int n:new int[]{30,60,180,300}){
@@ -134,7 +136,7 @@ public class Main extends Activity {
         remote.setOnClickListener(v->{
             if(!busy){player.pause(); studio.open();}
         });
-        label("OFFLINE   /   MP4",13,MINT,24);
+        label("OFFLINE   /   ပထမဖိုင်သာ",13,MINT,24);
         from=number("အစ စက္ကန့်  •  0");
         until=number("အဆုံး စက္ကန့်  •  ဗီဒီယိုအဆုံးထိ");
         single=check("မခွဲဘဲ တစ်ဖိုင်တည်း သိမ်းမယ်");
@@ -172,13 +174,23 @@ public class Main extends Activity {
     }
     protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(result!=RESULT_OK||data==null)return;
+        if(request==3&&data.getData()!=null){studio.logo(data.getData());return;}
         if(request==2){
             replacement=data.getData();mute.setChecked(false);
             audioPick.setText("M4A ရွေးပြီး  •  ပြန်ဖြုတ်မယ်");return;
         }
-        source=data.getData(); player.setVisibility(View.VISIBLE); player.setVideoURI(source);
-        pick.setText("ဗီဒီယို ပြောင်းရွေးမယ်"); status.setText("Movies / Recap Myanmar");
+        if(request!=1)return;
+        java.util.LinkedHashSet<Uri> selected=new java.util.LinkedHashSet<>();
+        ClipData clips=data.getClipData();
+        if(clips!=null)for(int i=0;i<clips.getItemCount();i++){
+            Uri u=clips.getItemAt(i).getUri(); if(u!=null)selected.add(u);
+        }
+        if(selected.isEmpty()&&data.getData()!=null)selected.add(data.getData());
+        if(selected.isEmpty())return;
+        batch.clear();batch.addAll(selected);
+        source=batch.get(0); player.setVisibility(View.VISIBLE); player.setVideoURI(source);
+        pick.setText(batch.size()+" MP4   •   ပြောင်းရွေးမယ်"); status.setText("Movies / Recap Myanmar");
     }
     void toggle(boolean on){
         for(View control:new View[]{audioPick,mute,single,from,until,duration})control.setEnabled(!on);

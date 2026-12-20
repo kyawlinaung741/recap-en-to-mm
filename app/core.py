@@ -900,6 +900,7 @@ def apply_production_overlays(
     log: LogFn = _noop,
     frame_size: tuple[int, int] = (1920, 1080),
     quality: str = "1080",
+    ffprobe: str = "ffprobe",
 ) -> Path:
     overlays = dict(overlays or {})
     k = quality_scale(quality)                 # text sizes are set on the 1080 frame
@@ -968,12 +969,15 @@ def apply_production_overlays(
         w = int(round(_clamp01(b.get("w"), 0.1) * fw))
         h = int(round(_clamp01(b.get("h"), 0.1) * fh))
         w = max(8, min(w, fw - x)); h = max(8, min(h, fh - y))
+        # Small regions on phone-size output have even smaller chroma planes.
+        radius = min(blur_strength, min(w, h) // 2 - 1)
+        chroma_radius = min(chroma_blur_strength, min(w, h) // 4 - 1)
         base = f"bbase{i}"; crop = f"bcrop{i}"; blur = f"bblur{i}"; out = f"bv{i}"
         graph.append(f"{current}split=2[{base}][{crop}]")
         graph.append(
             f"[{crop}]crop={w}:{h}:{x}:{y},"
-            f"boxblur=luma_radius={blur_strength}:luma_power=2:"
-            f"chroma_radius={chroma_blur_strength}:chroma_power=1[{blur}]"
+            f"boxblur=luma_radius={radius}:luma_power=2:"
+            f"chroma_radius={chroma_radius}:chroma_power=1[{blur}]"
         )
         graph.append(f"[{base}][{blur}]overlay={x}:{y}[{out}]")
         current = f"[{out}]"
@@ -1029,7 +1033,9 @@ def apply_production_overlays(
         prefix = cmd2[:map_pos] + ["-map", "[vout]", "-an"]
         cmd2 = prefix + _encoder_args("libx264", quality) + ["-movflags", "+faststart", str(output_video)]
         p = subprocess.run(cmd2, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if p.returncode != 0 or not output_video.is_file() or output_video.stat().st_size < 5000:
+    # Short, mostly static videos can be valid even below 5 KB.
+    if (p.returncode != 0 or not output_video.is_file() or
+            (output_video.stat().st_size < 5000 and probe_duration(ffprobe, output_video) <= 0)):
         raise RuntimeError("Production overlay render failed: " + p.stderr[-3000:])
     return output_video
 
@@ -1451,7 +1457,7 @@ class EdgeSmartSync:
             video_for_mux = apply_production_overlays(
                 self.ffmpeg, paths.synced_video_noaudio, paths.decorated_video_noaudio,
                 render_overlays, encoder, paths.work, self.log, frame_size=(layout["cw"], layout["ch"]),
-                quality=self.video_quality,
+                quality=self.video_quality, ffprobe=self.ffprobe,
             )
         self.log(f"🎧 {tts_label} audio mux...")
         volume_percent = int(getattr(self, "voice_volume_percent", 100) or 100)

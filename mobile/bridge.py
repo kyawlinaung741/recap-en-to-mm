@@ -2,9 +2,15 @@
 from __future__ import annotations
 
 import base64
+import io
+import re
 import datetime as dt
 import ipaddress
 import json
+import queue
+import math
+import contextlib
+import os
 from pathlib import Path
 import secrets
 import shutil
@@ -48,9 +54,34 @@ def settings(data):
             raise ValueError(key)
         return value
 
+    def unit(x):
+        x = float(x)
+        if not math.isfinite(x) or not 0 <= x <= 1:
+            raise ValueError("position")
+        return x
+
+    def point(key, x, y):
+        a, b = data.get(key, [x, y])
+        return [unit(a), unit(b)]
+
     blur = choice("blur", ["off", "top", "bottom"])
+    boxes = [] if blur=="off" else [dict(x=0, y=0 if blur=="top" else .76, w=1, h=.24)]
+    if "boxes" in data:
+        if len(data["boxes"]) > 16:
+            raise ValueError("blur limit")
+        boxes = []
+        for rect in data["boxes"]:
+            x, y, w, h = map(unit, rect)
+            if w < .01 or h < .01 or x+w > 1.0001 or y+h > 1.0001:
+                raise ValueError("blur bounds")
+            boxes.append(dict(x=x,y=y,w=w,h=h))
     logo = ROOT / "mobile/logo.png"
-    if data.get("logo") and not logo.is_file():
+    if data.get("logoID"):
+        key = data["logoID"]
+        if not re.fullmatch("[0-9a-f]{32}",key):
+            raise ValueError("logo")
+        logo = ROOT / "jobs/mobile/logos" / (key+".png")
+    if data.get("mode") != "split" and data.get("logo") and not logo.is_file():
         raise ValueError("Put logo.png in mobile/")
     return dict(
         voice=choice("voice", VOICES),
@@ -67,14 +98,31 @@ def settings(data):
         smooth_freeze_fallback=bool(data.get("smooth")),
         max_video_speed=number("speed",150,100,200)/100,
         max_video_slow=number("slow",135,100,200)/100,
+        split_layout=dict(text_pos=point("splitPos",.5,.86), text_size=number("splitSize",42,12,144),
+                          text_opacity=number("splitAlpha",100,10,100)/100,
+                          text_box=bool(data.get("textBox",True)),
+                          label_pos=point("partPos",.5,.1), label_size=number("partSize",48,12,144),
+                          label_opacity=number("partAlpha",100,10,100)/100,
+                          label_box=bool(data.get("partBox",True)),
+                          label_template=str(data.get("partTemplate") or "Part {n}")[:80]),
         overlays={"logo_enabled": bool(data.get("logo")), "logo_path": str(logo),
-                  "blur_boxes": [] if blur=="off" else [dict(x=0, y=0 if blur=="top" else .76, w=1, h=.24)],
-                  "blur_strength": 6,
+                  "blur_boxes": boxes, "blur_strength": number("strength",6,4,40),
+                  "logo_position": point("logoPos",.8,.06),
+                  "logo_width_fraction": number("logoSize",16,4,40)/100,
+                  "logo_opacity": number("logoAlpha",65,10,100)/100,
+                  "title_position": point("titlePos",.5,.12),
+                  "title_font_size": number("titleSize",54,12,144),
+                  "extra_text_position": point("extraPos",.5,.84),
+                  "extra_text_font_size": number("extraSize",42,12,144),
+                  "extra_text_opacity": number("extraAlpha",65,10,100)/100,
                   "title_text": str(data.get("title", ""))[:180],
                   "extra_text": str(data.get("text", ""))[:180],
                   "subtitles": {"enabled": bool(data.get("subs")), "size": number("size",48,24,96),
                                 "bold": bool(data.get("bold")),
-                                "position": [.5, number("position",92,10,95)/100],
+                                "width": number("subWidth",86,20,100)/100,
+                                "box_enabled": bool(data.get("subBox",True)),
+                                "box_opacity": number("subAlpha",62,0,100),
+                                "position": point("subPos",.5,number("position",92,10,95)/100),
                                 "color": choice("color", ["#FFFFFF","#FFDE59","#66FFCC"]) }},
         seconds=number("seconds", 60, 5, 7200), label=bool(data.get("label")),
         smart=bool(data.get("smart", True)), review=bool(data.get("review")),
@@ -84,7 +132,10 @@ def settings(data):
 
 
 class Studio:
-    def __init__(self):
+    def __init__(self, batch=None):
+        self.batch = batch
+        self.ticket = 0
+        self.name = ""
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.state = "idle"
@@ -136,6 +187,7 @@ class Studio:
                 self.state = previous
             raise
         with self.lock:
+            self.name = str(data.get("name") or folder.name)[:100]
             self.folder, self.options = folder, options
             self.files, self.plan = [], None
             self.start()
@@ -144,23 +196,33 @@ class Studio:
         self.stop.clear()
         (self.folder / "stop").unlink(missing_ok=True)
         self.state, self.message = "running", "Starting…"
-        threading.Thread(target=self.run, daemon=True).start()
+        self.files = []
+        if self.batch:
+            self.ticket += 1
+            self.state, self.message = "queued", ""
+            self.batch.pending.put((self, self.ticket))
+        else:
+            threading.Thread(target=self.run, daemon=True).start()
 
     def action(self, body):
         with self.lock:
             if not self.folder or self.folder.name != body.get("job"):
                 raise ValueError("refresh")
             op = body.get("op")
+            if op == "stop" and self.state == "queued":
+                self.state = "stopped"
+                return {}
             if op == "stop" and self.state == "running":
                 self.stop.set()
                 (self.folder / "stop").touch()
                 return {}
-            if self.state in ("uploading", "running"):
+            if self.state in ("uploading", "running", "queued"):
                 raise ValueError("busy")
             if op == "resume":
-                if "options" in body and self.plan:
+                if "options" in body and (self.plan or self.options["mode"] == "split"):
                     updated = settings(body["options"])
-                    updated["mode"] = "dub"
+                    if updated["mode"] != self.options["mode"]:
+                        raise ValueError("Select the original job mode")
                     self.options = updated
                 self.start()
                 return {}
@@ -235,7 +297,7 @@ class Studio:
         if o["mode"] == "split":
             def progress(fraction, label):
                 self.message = f"{label} · {fraction:.0%}"
-            opts = dict(minutes=o["seconds"]/60, ratio=o["output_ratio"], fill=o["frame_fill"],
+            opts = dict(**o["split_layout"], minutes=o["seconds"]/60, ratio=o["output_ratio"], fill=o["frame_fill"],
                         quality=o["video_quality"], text=o["overlays"]["title_text"],
                         smart_cut=o["smart"], label_on=o["label"], output_root=str(self.folder))
             return split_video(src, opts, ffmpeg=ff, ffprobe=probe, log=print, progress=progress, stop=self.stop)
@@ -258,6 +320,75 @@ class Studio:
         self.message = "Myanmar voice · Smart Sync"
         result = self.worker("render", dict(config, plan_path=str(self.plan)))["result"]
         return [Path(result[k]) for k in ("final", "audio", "srt") if result.get(k)]
+
+
+class Batch:
+    """One render at a time; pending reviews and failed jobs do not block the rest."""
+    def __init__(self):
+        self.items = {}
+        self.lock = threading.Lock()
+        self.pending = queue.Queue()
+        threading.Thread(target=self.consume, daemon=True).start()
+
+    def consume(self):
+        while True:
+            entry = self.pending.get()
+            if entry is None:
+                return
+            job, ticket = entry
+            with job.lock:
+                if job.ticket != ticket or job.state != "queued":
+                    continue
+                job.state = "running"
+            job.run()
+
+    def upload(self, stream, length, data):
+        job = Studio(self)
+        job.upload(stream, length, data)
+        with self.lock:
+            self.items[job.folder.name] = job
+        return self.status(job.folder.name)
+
+    def get(self, key):
+        with self.lock:
+            return self.items[key]
+
+    def status(self, key=""):
+        with self.lock:
+            jobs = list(self.items.values())
+            focus = self.items.get(key, jobs[-1] if jobs else None)
+        state = (focus or Studio()).status()
+        state["jobs"] = [dict(job=j.folder.name, name=j.name, state=j.state) for j in jobs]
+        state["mode"] = focus.options.get("mode") if focus else None
+        return state
+
+    def downloads(self):
+        with self.lock:
+            jobs = list(self.items.values())
+        return {"completed": [entry for j in jobs if (entry := j.status())["state"] == "done"]}
+
+    def close(self):
+        with self.lock:
+            for j in self.items.values():
+                with j.lock:
+                    if j.state == "queued":
+                        j.state = "stopped"
+                    elif j.state == "running":
+                        j.stop.set()
+                        (j.folder / "stop").touch()
+        self.pending.put(None)
+
+
+def save_logo(data):
+    from PIL import Image
+    with Image.open(io.BytesIO(base64.b64decode(data["png"],validate=True))) as image:
+        if image.format != "PNG" or max(image.size)>1024:
+            raise ValueError("PNG up to 1024px")
+        folder = ROOT / "jobs/mobile/logos"
+        folder.mkdir(parents=True,exist_ok=True)
+        key = secrets.token_hex(16)
+        image.convert("RGBA").save(folder/(key+".png"))
+        return {"id":key}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -284,13 +415,16 @@ class Handler(BaseHTTPRequestHandler):
         token = self.headers.get("Authorization", "")
         if not secrets.compare_digest(token.encode(), ("Bearer " + self.server.token).encode()):
             return self.send_error(403)
-        studio = self.server.studio
+        batch = self.server.batch
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if self.command == "GET" and self.path == "/status":
-                return self.reply(studio.status())
+            if self.command == "GET" and (self.path == "/status" or self.path.startswith("/status/")):
+                return self.reply(batch.status(self.path[8:]))
+            if self.command == "GET" and self.path == "/completed":
+                return self.reply(batch.downloads())
             if self.command == "GET" and self.path.startswith("/files/"):
                 _, _, job, index = self.path.split("/")
+                studio = batch.get(job)
                 with studio.lock:
                     if not studio.folder or studio.folder.name != job or studio.state != "done":
                         raise ValueError("refresh")
@@ -301,12 +435,14 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                     shutil.copyfileobj(file, self.wfile)
                 return
+            if self.command == "POST" and self.path == "/logo" and 0 < length <= 2097152:
+                return self.reply(save_logo(json.loads(self.rfile.read(length))))
             if self.command == "POST" and self.path == "/upload":
                 data = json.loads(base64.b64decode(self.headers["X-Options"]))
-                studio.upload(self.rfile, length, data)
-                return self.reply(studio.status())
+                return self.reply(batch.upload(self.rfile, length, data))
             if self.command == "POST" and self.path == "/action" and 0 < length <= 65536:
-                return self.reply(studio.action(json.loads(self.rfile.read(length))))
+                body = json.loads(self.rfile.read(length))
+                return self.reply(batch.get(body["job"]).action(body))
             self.send_error(404)
         except (IndexError, TypeError, KeyError, ValueError, AttributeError) as exc:
             print(exc)
@@ -318,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = handle_api
 
 
-def server(host, port=8765):
+def server(host, port=8765, batch=None):
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -340,40 +476,79 @@ def server(host, port=8765):
     http.context = ctx
     http.token = secrets.token_hex(12)
     http.pin = cert.fingerprint(hashes.SHA256()).hex()[:32]
-    http.studio = Studio()
+    http.batch = batch or Batch()
     return http
+
+
+NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")))
+
+
+def allowed(host):
+    try:
+        return any(ipaddress.IPv4Address(host) in net for net in NETWORKS)
+    except ValueError:
+        return False
+
+
+def addresses():
+    found = list(socket.gethostbyname_ex(socket.gethostname())[2])
+    exe = shutil.which("tailscale") or Path(os.getenv("ProgramFiles", "C:/Program Files")) / "Tailscale/tailscale.exe"
+    try:
+        found.extend(subprocess.check_output([str(exe), "ip", "-4"], timeout=4,
+                                             stderr=subprocess.DEVNULL, text=True).split())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return list(dict.fromkeys(ip for ip in found if allowed(ip)))
+
+
+def pairing(codes):
+    import tkinter as tk
+    import qrcode
+    from PIL import ImageTk
+    win = tk.Tk()
+    win.title("Recap Myanmar · Private pairing")
+    label = tk.Label(win)
+    label.pack()
+    def show(code):
+        label.image = ImageTk.PhotoImage(qrcode.make(code).convert("RGB"))
+        label.configure(image=label.image)
+    for code in codes:
+        host = code.split()[0]
+        mode = "VPN" if ipaddress.ip_address(host) in NETWORKS[-1] else "LAN"
+        tk.Button(win,text=mode+"   "+host,command=lambda c=code:show(c)).pack(fill="x")
+    show(codes[0])
+    tk.Label(win,text="Scan with the phone camera and copy the text to PC Studio.").pack()
+    tk.Button(win,text="Hide codes",command=win.destroy).pack()
+    win.mainloop()
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf8", errors="replace")
-    addresses = [ip for ip in socket.gethostbyname_ex(socket.gethostname())[2]
-                 if ipaddress.ip_address(ip).is_private and not ip.startswith("127.")]
-    print("Private Wi-Fi addresses:", addresses)
-    host = input("PC Wi-Fi IPv4 (Enter for first): ").strip() or next(iter(addresses), "")
-    if not host or not ipaddress.ip_address(host).is_private or host == "0.0.0.0":
-        sys.exit("Use a private LAN IPv4 address.")
-    with server(host) as http:
-        print("Paste this private pairing code into Android. Keep it secret. Ctrl+C to stop.")
-        code = f"{host} {http.pin} {http.token}"
-        print(code, flush=True)
+    found = addresses()
+    print("Available LAN or VPN addresses:", ", ".join(found))
+    raw = input("Enter one or more PC IPv4 addresses separated by spaces (Enter = first): ")
+    hosts = list(dict.fromkeys(raw.replace(",", " ").split())) or found[:1]
+    if not hosts or not all(map(allowed,hosts)):
+        sys.exit("Use a local LAN or Tailscale IPv4 address.")
+    with contextlib.ExitStack() as stack:
+        batch = Batch()
+        codes = []
+        for host in hosts:
+            try:
+                http = stack.enter_context(server(host,batch=batch))
+            except OSError as exc:
+                print(host, exc)
+                continue
+            threading.Thread(target=http.serve_forever,daemon=True).start()
+            stack.callback(http.shutdown)
+            codes.append(f"{host} {http.pin} {http.token}")
+        if not codes:
+            sys.exit("No local listener available.")
+        print("Private pairing codes. Never share them. Ctrl+C to stop.")
+        print(*codes,sep="\n",flush=True)
         try:
-            import qrcode
-            import tkinter as tk
-            from PIL import ImageTk
-            def pairing():
-                win = tk.Tk()
-                win.title("Recap Myanmar · Private pairing")
-                qr = ImageTk.PhotoImage(qrcode.make(code).convert("RGB"))
-                tk.Label(win, image=qr).pack()
-                tk.Label(win, text="Scan with phone camera, copy text to PC Studio.").pack()
-                tk.Button(win, text="Hide code", command=win.destroy).pack(pady=10)
-                win.mainloop()
-            threading.Thread(target=pairing, daemon=True).start()
-        except ImportError:
-            print("QR unavailable; copy the code above.")
-        try:
-            http.serve_forever()
+            threading.Thread(target=pairing,args=(codes,),daemon=True).start()
+            while True:
+                threading.Event().wait(1)
         except KeyboardInterrupt:
-            if http.studio.folder:
-                http.studio.stop.set()
-                (http.studio.folder / "stop").touch()
+            batch.close()

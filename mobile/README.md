@@ -1,6 +1,24 @@
-# Recap Myanmar Android 0.2
+# Recap Myanmar Android 0.3
 
-Android 10+ test build. The existing PC app still launches via RUN.bat.
+Android 10+ test build. Update both the APK and PC Bridge. The desktop app still launches via RUN.bat.
+
+## Batch နှင့် Overlay Editor
+
+- MP4 ရွေးတဲ့အခါ တစ်ဖိုင်ကို ဖိထားပြီး တခြားဖိုင်တွေကို လိုက်ရွေးပါ။ Offline မှာ ပထမဖိုင်၊ PC Studio မှာ ရွေးထားတဲ့ဖိုင်အားလုံး သုံးပါတယ်။
+- PC Studio မှာ dub သို့မဟုတ် split ရွေးပါ။ အလုပ်အားလုံး အလိုအလျောက် ပြီးစေချင်ရင် dub ရဲ့ စာပြင်မယ် (Review) ကို ပိတ်ပါ။ ဖွင့်ထားရင် ဖိုင်တစ်ခုစီကို စာစစ်ပြီး Render နှိပ်ရပါမယ်။
+- Overlay Editor မဖွင့်ခင် လိုချင်တဲ့စာကို ရိုက်ပါ၊ လိုဂိုပုံရွေးပြီး သုံးမယ့် layer တွေကို ဖွင့်ပါ။ ဖုန်းထဲကပုံကို အရွယ်လျှော့ပြီး PC ကိုပို့ပါတယ်။ ဖုန်းမှာ မရွေးရင် PC က mobile/logo.png ကို သုံးနိုင်ပါတယ်။
+- Editor မှာ layer နာမည်ရွေးပြီး ပုံပေါ် လက်နဲ့ဆွဲပါ။ dub အတွက် title / extra / logo / sub၊ split အတွက် split စာနဲ့ part နံပါတ်ကို ရွှေ့နိုင်ပါတယ်။ အောက်က slider တွေနဲ့ အရွယ်၊ အလင်းဖောက်နှုန်း စတာတွေ ပြင်ပါ။ စာတန်းအရွယ်နဲ့ အရောင်ကို PC Studio မှာ သတ်မှတ်ပါ။
+- + Blur နဲ့ ဘောင် ၁၆ ခုအထိ ထည့်ပါ။ ရွေးထားတဲ့ဘောင်ရဲ့ ညာအောက်ထောင့်ကနေ အရွယ်ပြောင်းပြီး ဘောင်ထဲကနေ နေရာရွှေ့ပါ။ Apply နှိပ်မှ layout ကို လက်ရှိ session မှာ မှတ်ထားပါတယ်။ စိတ်ကြိုက်နေရာတွေက preset ကို အစားထိုးပါတယ်။ ပြန်စဖို့ Reset နှိပ်ပါ။
+- Next MP4 နဲ့ ဖိုင်ပြောင်းကြည့်ပါ။ Preview က နေရာချဖို့ နမူနာဖြစ်လို့ စာသား၊ အရောင်၊ blur နဲ့ အရွယ်အစားတွေဟာ PC နောက်ဆုံးရလဒ်နဲ့ ကွာနိုင်ပါတယ်။ ရာခိုင်နှုန်းအလိုက် တူညီတဲ့ layout ကို batch တစ်ခုလုံး သုံးပါတယ်။
+- Start နှိပ်ပြီး ဖိုင်ပို့ချိန်မှာ ဖုန်းကိုဖွင့်ထားပါ။ Batch စာရင်းကနေ ဖိုင်တစ်ခုချင်း ရပ်၊ ပြန်စ၊ စာပြင်၊ ဒေါင်းလုပ်လုပ်နိုင်ပါတယ်။ ပြီးတဲ့ဖိုင်အားလုံးကို Batch download နဲ့ ယူနိုင်ပါတယ်။ လက်ရှိဆက်တင်နဲ့ ပြန်ထုတ်မယ် ခလုတ်က ရွေးထားတဲ့ အလုပ်တစ်ခုအတွက်ပဲ ဖြစ်ပါတယ်။
+
+## Wi-Fi မတူရင် / မိုဘိုင်းဒေတာ သုံးရင်
+
+1. PC နဲ့ Android နှစ်ခုစလုံးမှာ [Tailscale](https://tailscale.com/download) ထည့်ပြီး တူညီတဲ့ private tailnet ထဲ ဝင်ထားပါ။ PC နဲ့ ဖုန်းမှာ VPN ချိတ်ထားပါ။
+2. PC-Bridge.bat ဖွင့်ပြီး PC ရဲ့ Tailscale IPv4 (100.x.x.x) ကို ရွေးပါ။ LAN ရော VPN ပါ တစ်ပြိုင်တည်း လက်ခံချင်ရင် PC ရဲ့ IP နှစ်ခုကို space ခြားပြီး ရိုက်ပါ။ ဥပမာ `192.168.1.15 100.88.12.4` နေရာမှာ ကိုယ့်စက်ရဲ့ IP တွေ အစားထိုးပါ။ Enter ပဲနှိပ်ရင် ပထမ IP တစ်ခုတည်း သုံးပါတယ်။
+3. VPN လိပ်စာ ခလုတ်ကိုနှိပ်ပြီး QR မှ စာကူးပါ။ အပြင်ထွက်မယ့်အချိန် ကြိုပြီး ကုဒ်ကူးထားပါ။ VPN ကုဒ်နဲ့ Wi-Fi တူချိန်လည်း သုံးနိုင်ပါတယ်။ ကုဒ်ပြောင်းရင် Refresh နှိပ်ပါ။ အလုပ်တန်းက တစ်ခုတည်းပါ။
+4. PC ကို sleep မဝင်အောင်ထားပါ။ Windows firewall နဲ့ tailnet access rules မှာ ဖုန်းကနေ PC သို့ TCP 8765 ခွင့်ပြုထားရပါမယ်။ ဖုန်းရဲ့ VPN IP ကိုသာ ခွင့်ပြုတာ အကောင်းဆုံးပါ။ Router port forwarding မလုပ်ပါနဲ့။
+5. ဖိုင်ပို့နေချိန် ချိတ်ဆက်မှုပြတ်ရင် စာရင်းကို Refresh လုပ်ပြီး မရောက်သေးတဲ့ဖိုင်တွေ ပြန်တင်ပါ။ PC ရောက်ပြီးသားအလုပ်တွေ ဆက်လုပ်နိုင်ပါတယ်။
 
 ## ဖုန်းမှာပဲ သုံးမယ်
 
@@ -18,8 +36,8 @@ Mute takes precedence. No automatic speed correction in offline mode. Share acts
    ပထမဆုံးအကြိမ် INSTALL_REQUIREMENTS.bat ဖွင့်ပါ။ FFmpeg၊ FFprobe နဲ့ Chromium လိုပါတယ်။
 2. Dub အတွက် .env.example ကို .env အဖြစ် ကူးပြီး GEMINI_API_KEY ထည့်ပါ။ Split အတွက် key မလိုပါ။
    လိုဂိုသုံးရင် mobile/logo.png အဖြစ် ကိုယ့်ပုံကို ထည့်ပါ။
-3. PC နဲ့ ဖုန်းကို ကိုယ်ပိုင် Wi-Fi တစ်ခုတည်း ချိတ်ပါ။ mobile/PC-Bridge.bat ဖွင့်ပါ။
-   ပထမအကြိမ်မှာ cryptography နဲ့ qrcode ကို သွင်းပေးပါတယ်။ PC ရဲ့ Wi-Fi IPv4 ကိုရွေးပါ။
+3. LAN သုံးရင် PC နဲ့ ဖုန်းကို ကိုယ်ပိုင် Wi-Fi တစ်ခုတည်း ချိတ်ပါ။ VPN သုံးရင် အပေါ်က နည်းလမ်းအတိုင်း လုပ်ပါ။ mobile/PC-Bridge.bat ဖွင့်ပါ။
+   ပထမအကြိမ်မှာ cryptography နဲ့ qrcode ကို သွင်းပေးပါတယ်။ LAN အတွက် PC ရဲ့ Wi-Fi IPv4 ကိုရွေးပါ။
    Firewall မှာ လိုအပ်ရင် Private network အတွက်သာ TCP 8765 ခွင့်ပြုပါ။
 4. PC ပေါ်က QR ကို ဖုန်းကင်မရာနဲ့ဖတ်ပြီး စာသားကို ကူးပါ။ QR မပေါ်ရင် IP PIN TOKEN စာကြောင်းကို ကူးပါ။
    APK မှာ MP4 ရွေး၊ PC Studio နှိပ်၊ ကုဒ်ထည့်ပြီး Refresh နှိပ်ပါ။ ကုဒ်ကို အခြားသူဆီ မပေးပါနဲ့။
@@ -32,15 +50,14 @@ Mute takes precedence. No automatic speed correction in offline mode. Share acts
 
 ### Scope and privacy
 
-Single operator, one active job per bridge. The phone can access only the latest job. Stop/resume is
+Single operator, one render worker shared across listeners. Sessions retain all uploaded jobs until the server exits. Review, stopped and failed jobs let the next queued job run. Stop/resume is
 within the same PC session. A restart creates a fresh code. Keep this personal bridge off the public
 internet. It uses an ephemeral TLS certificate, a 128-bit certificate fingerprint prefix and a random
 session token. Use trusted files only. Only local MP4 files with known size up to 8 GiB can upload.
 Anyone with the pairing string and LAN access can use this session and its API quota.
 Whisper runs on PC (model download on first use); transcript and narration may go to Google/Microsoft.
 Gemini quotas and charges can apply. No free GPU service, shared backend or public release signing.
-Delete jobs manually when no longer needed. The PC app handles batch queues and free-position overlays;
-the phone has subtitle controls, fixed logo placement and preset top/bottom blur.
+Delete jobs manually when no longer needed. Network handoff requires the appropriate pairing code and Refresh. In-progress uploads are not resumable. The PC must remain running. Only allow trusted devices. No separate user accounts.
 
 ### Build and verification
 

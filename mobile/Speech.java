@@ -241,12 +241,14 @@ final class Speech {
             Cue c=cues.get(i);
             job.report("Gemini TTS   "+(i+1)+"/"+cues.size());
             c.pcm=new File(dir,"voice-"+i+".pcm");
+            if(c.pcm.exists()&&!AudioGuard.hasSignal(Files.readAllBytes(c.pcm.toPath())))throw new IOException("Silent cached voice. Clear unfinished work or change voice.");
             if(!c.pcm.exists()){
                 JSONObject req=request("Read the following in Burmese as a clear single narrator. Read only the passage:\n"+c.text,cfg);
                 JSONObject data=generate(opts.getString("voiceModel"),req).getJSONObject("inlineData");
                 if(!data.getString("mimeType").toLowerCase(Locale.US).contains("audio/l16"))throw new IOException("Expected Gemini PCM audio");
                 byte[] pcm=Base64.decode(data.getString("data"),Base64.DEFAULT);
                 if(pcm.length<2400||pcm.length%2!=0)throw new IOException("Invalid voice clip");
+                if(!AudioGuard.hasSignal(pcm))throw new IOException("Gemini returned silent audio. Retry with another voice.");
                 atomic(c.pcm,pcm);
             }
             c.spoken=(c.pcm.length()+47)/48;

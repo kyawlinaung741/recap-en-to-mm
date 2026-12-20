@@ -1,5 +1,6 @@
-# Recap Myanmar Android 0.6
+# Recap Myanmar Android 0.6.1
 
+[v0.6.1 APK နဲ့ မြန်မာအသံသွင်းနည်း](../downloads/v0.6.1/README.md) • PC Bridge v0.6 နဲ့ တွဲသုံးပါ။
 Android 10+ test build. Update both the APK and PC Bridge. The desktop app still launches via RUN.bat.
 
 ## Standalone • ဖုန်းတစ်လုံးတည်း
@@ -21,7 +22,7 @@ PC ပေါ်က မူရင်းဗီဒီယိုကို desktop plan
 
 ## v0.6 • AUTO တစ်ကြိမ်ချိတ်နည်း
 
-1. ဖုန်းမှာ v0.6 APK ထည့်ပြီး PC မှာ v0.6 ZIP ကို သီးသန့်ဖြည်ပါ။ ပထမဆုံးဆို Python 3.12၊ INSTALL_REQUIREMENTS.bat နဲ့ FFmpeg တပ်ဆင်ပါ။ Dub အတွက် .env ကို ပြင်ပါ။ အရင် Bridge တွေကို ပိတ်ထားပါ။
+1. ဖုန်းမှာ v0.6.1 APK ထည့်ပြီး PC မှာ v0.6 ZIP ကို သီးသန့်ဖြည်ပါ။ ပထမဆုံးဆို Python 3.12၊ INSTALL_REQUIREMENTS.bat နဲ့ FFmpeg တပ်ဆင်ပါ။ Dub အတွက် .env ကို ပြင်ပါ။ အရင် Bridge တွေကို ပိတ်ထားပါ။
 2. PC မှာ **START-AUTO.bat** တစ်ခုပဲ ဖွင့်ပါ။ Internet အတွက် cloudflared ထည့်မလား မေးရင် Y နှိပ်ပါ။ Enable Internet fallback မှာ Y နဲ့ Enter နှိပ်ပါ။ LAN ပဲသုံးချင်ရင် Enter ပဲနှိပ်ပါ။ Firewall က မေးရင် Private network မှာ TCP 8765 ကို ကိုယ့်ဖုန်းကနေ ခွင့်ပြုပါ။
 3. LAN + Internet ready ပေါ်လာရင် QR ကို ဖုန်းကင်မရာနဲ့ ဖတ်ပါ။ **AUTO** နဲ့စတဲ့ စာကြောင်းတစ်ခုလုံးကို ကူးပါ။ APK → PC Boost မှာ ကုဒ်ထည့်ပြီး Refresh နှိပ်ပါ။ VPN မလိုပါ။ “LAN only” ဆိုရင် Internet မရသေးပါ။ နောက်ကျပြီး လိပ်စာအသစ် ရလာရင် Wi-Fi တူနေတုန်း Refresh ထပ်နှိပ်ပါ။
 4. AUTO • LAN သို့မဟုတ် AUTO • Internet ပေါ်လာရင် နောက်တစ်ခါ အက်ပ်ဖွင့်တာနဲ့ သိမ်းထားတဲ့ကုဒ်ကို သုံးပြီး ချိတ်ပါမယ်။ LAN ကို အရင်စမ်းပါတယ်။ Wi-Fi တူနေလည်း PC မရောက်နိုင်ရင် Internet ကနေ သွားနိုင်ပါတယ်။ Mobile Data ကုန်နိုင်ပါတယ်။ အလုပ်လုပ်နေချိန် ဖုန်းမှာ အက်ပ်ကိုဖွင့်ထားပြီး PC မှာ Bridge ဖွင့်ထားပါ။ PC ကို sleep မဝင်အောင်ထားပါ။

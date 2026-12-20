@@ -20,7 +20,7 @@ public class Main extends Activity {
     TextView info, status;
     Button pick, save;
     int seconds=60;
-    boolean busy;
+    boolean busy, pendingDub;
     volatile boolean cancel;
     final java.util.ArrayList<Uri> batch=new java.util.ArrayList<>();
     Uri source, replacement, lastOutput;
@@ -99,7 +99,7 @@ public class Main extends Activity {
         column.setPadding(dp(22),dp(26),dp(22),dp(32));
         label("RECAP   /   MYANMAR",13,MINT,0).setLetterSpacing(.15f);
         label("Recap Studio",31,WHITE,8).setTypeface(Typeface.DEFAULT_BOLD);
-        label("Offline editor   /   PC Studio",15,MUTED,3);
+        label("0.6.1   /   Standalone + PC Boost",15,MUTED,3);
         FrameLayout frame=new FrameLayout(this); frame.setBackground(bg(PANEL));
         frame.setClipToOutline(true);
         ImageView icon=new ImageView(this); icon.setImageResource(getApplicationInfo().icon);
@@ -119,6 +119,26 @@ public class Main extends Activity {
         pick.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("video/mp4").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),1));
         label("Batch အတွက် MP4 အများကြီး ရွေးနိုင်ပါတယ်။",13,MUTED,8);
+        studio=new Studio(this);
+        column.post(studio::startup);
+        phone=new Handset(studio);
+        Button dub=button("မြန်မာအသံသွင်းမယ်  •  Dub MP4",true);
+        row(dub,dp(60),16);
+        dub.setOnClickListener(v->{
+            if(busy){Toast.makeText(this,"အရင်အလုပ် ပြီးအောင် စောင့်ပါ",Toast.LENGTH_LONG).show();return;}
+            if(source==null){pendingDub=true;pick.performClick();return;}
+            player.pause();phone.openDub();
+        });
+        Button localMode=button("Standalone   •   ဖုန်းတစ်လုံးတည်း",false);
+        row(localMode,dp(56),16);
+        localMode.setOnClickListener(v->{if(!busy){player.pause();phone.open();}});
+        Button remote=button("PC Boost   •   လက်တော့ပ်နဲ့ ချိတ်မယ်",false);
+        row(remote,dp(56),20);
+        remote.setOnClickListener(v->{
+            if(!busy){player.pause(); studio.open();}
+        });
+        label("OFFLINE  •  ဖြတ် / ခွဲ / အသံအစားထိုး",16,MINT,24);
+        label("ပထမဖိုင်ကိုသာ ပြင်ပါမယ်။ မြန်မာအသံသွင်းဖို့ အပေါ်က Dub MP4 ကို နှိပ်ပါ။",14,MUTED,8);
         label("တစ်ပိုင်းစာ ကြာချိန်",16,WHITE,24);
         presets=new LinearLayout(this); row(presets,dp(50),10);
         for(int n:new int[]{30,60,180,300}){
@@ -131,18 +151,6 @@ public class Main extends Activity {
         choose(seconds);
         label("နောက်ထပ် keyframe မှာ ဖြတ်တဲ့အတွက် အချိန်အနည်းငယ် ကွာနိုင်ပါတယ်။",13,MUTED,12);
         duration=number("စိတ်ကြိုက် စက္ကန့် (5–7200)");
-        studio=new Studio(this);
-        column.post(studio::startup);
-        phone=new Handset(studio);
-        Button localMode=button("Standalone   •   ဖုန်းတစ်လုံးတည်း",true);
-        row(localMode,dp(56),16);
-        localMode.setOnClickListener(v->{if(!busy){player.pause();phone.open();}});
-        Button remote=button("PC Boost   •   လက်တော့ပ်နဲ့ ချိတ်မယ်",false);
-        row(remote,dp(56),20);
-        remote.setOnClickListener(v->{
-            if(!busy){player.pause(); studio.open();}
-        });
-        label("OFFLINE   /   ပထမဖိုင်သာ",13,MINT,24);
         from=number("အစ စက္ကန့်  •  0");
         until=number("အဆုံး စက္ကန့်  •  ဗီဒီယိုအဆုံးထိ");
         single=check("မခွဲဘဲ တစ်ဖိုင်တည်း သိမ်းမယ်");
@@ -156,7 +164,7 @@ public class Main extends Activity {
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"),2);
         });
         label("AAC အသံဖိုင်ကို ဖြတ်ထားတဲ့ ဗီဒီယိုအစကနေ ဖွင့်ပါမယ်။",13,MUTED,8);
-        save=button("ဖုန်းထဲမှာ သိမ်းမယ်",true); row(save,dp(56),20);
+        save=button("Offline • ဖြတ် / ခွဲပြီး သိမ်းမယ်",false); row(save,dp(56),20);
         status=label("Movies / Recap Myanmar",14,MINT,14);
         share=button("နောက်ဆုံးဖိုင် မျှဝေမယ်",false);
         row(share,dp(50),10); share.setVisibility(View.GONE);
@@ -180,6 +188,8 @@ public class Main extends Activity {
     }
     protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        boolean openDub=request==1&&pendingDub;
+        if(request==1)pendingDub=false;
         if(result!=RESULT_OK||data==null)return;
         if(request==3&&data.getData()!=null){studio.logo(data.getData());return;}
         if(request==2){
@@ -196,20 +206,23 @@ public class Main extends Activity {
         if(selected.isEmpty())return;
         for(Uri u:selected)try{getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}
         batch.clear();batch.addAll(selected);
+        mute.setChecked(false);
         source=batch.get(0); player.setVisibility(View.VISIBLE); player.setVideoURI(source);
         pick.setText(batch.size()+" MP4   •   ပြောင်းရွေးမယ်"); status.setText("Movies / Recap Myanmar");
+        if(openDub)phone.openDub();
     }
     void toggle(boolean on){
         for(View control:new View[]{audioPick,mute,single,from,until,duration})control.setEnabled(!on);
         if(!on&&lastOutput!=null)share.setVisibility(View.VISIBLE);
         busy=on; pick.setEnabled(!on); save.setEnabled(true);
         for(int i=0;i<presets.getChildCount();i++) presets.getChildAt(i).setEnabled(!on);
-        save.setText(on?"ရပ်မယ်":"ဖုန်းထဲမှာ သိမ်းမယ်");
+        save.setText(on?"ရပ်မယ်":"Offline • ဖြတ် / ခွဲပြီး သိမ်းမယ်");
         if(on)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     protected void onDestroy(){cancel=true;if(phone!=null)phone.dialog.dismiss();if(studio!=null)studio.close(); player.stopPlayback(); super.onDestroy();}
 
+    static class AudioMissing extends Exception {private static final long serialVersionUID=1L;}
     void split(){
         MediaExtractor video=new MediaExtractor(), audio=new MediaExtractor();
         int count=0;
@@ -246,6 +259,10 @@ public class Main extends Activity {
             }else if(af!=null&&first>0){
                 audio.seekTo(first,MediaExtractor.SEEK_TO_NEXT_SYNC);
             }
+            if(!silent){
+                if(af==null)throw new AudioMissing();
+                AudioGuard.skipPreroll(audio);
+            }
             String prefix="Recap_"+System.currentTimeMillis();
             ContentResolver resolver=getContentResolver();
             ByteBuffer buffer=ByteBuffer.allocateDirect(8*1024*1024);
@@ -268,6 +285,8 @@ public class Main extends Activity {
                         try{
                             mux.setOrientationHint(vf.getInteger(MediaFormat.KEY_ROTATION,0));
                             int v=mux.addTrack(vf),a=af==null||audio.getSampleTime()<0||audio.getSampleTime()+offset>=endLimit?-1:mux.addTrack(af);
+                            if(!silent&&a<0)throw new AudioMissing();
+                            long audioStart=a<0?-1:audio.getSampleTime();
                             mux.start();
                             while(!cancel&&video.getSampleTime()>=0){
                                 long t=video.getSampleTime();
@@ -281,6 +300,7 @@ public class Main extends Activity {
                             while(!cancel&&a>=0&&audio.getSampleTime()>=0&&audio.getSampleTime()+offset<end)
                                 copy(audio,mux,a,base-offset,buffer);
                             if(cancel)break;
+                            if(a>=0&&audio.getSampleTime()==audioStart)throw new AudioMissing();
                             mux.stop();
                         }finally{mux.release();}
                     }
@@ -290,6 +310,8 @@ public class Main extends Activity {
                 }finally{if(!done)resolver.delete(file,null,null);}
             }
             message=cancel?"ရပ်လိုက်ပါပြီ":"ပြီးပါပြီ";
+        }catch(AudioMissing e){
+            message="ဒီအပိုင်းမှာ အသံဖတ်မရလို့ မသိမ်းပါ။ မူရင်း AAC အသံနဲ့ ဖြတ်ချိန်ကို စစ်ပါ။";
         }catch(Exception e){
             android.util.Log.e("Recap","Export failed",e);
             message="မသိမ်းနိုင်ပါ။ MP4 (H.264/H.265 + AAC) နဲ့ နေရာလွတ် စစ်ပါ။";

@@ -13,6 +13,7 @@ final class Movie {
     MediaCodec encoder;
     MediaExtractor audio;
     int videoTrack=-1,audioTrack=-1;
+    boolean wroteAudio;
     int width,height;
     final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
     final ByteBuffer block=ByteBuffer.allocateDirect(1024*1024);
@@ -24,7 +25,7 @@ final class Movie {
             if(bytes<=0)break;
             MediaCodec.BufferInfo a=new MediaCodec.BufferInfo();
             a.set(0,bytes,audio.getSampleTime(),MediaCodec.BUFFER_FLAG_KEY_FRAME);
-            mux.writeSampleData(audioTrack,block,a);audio.advance();
+            mux.writeSampleData(audioTrack,block,a);wroteAudio=true;audio.advance();
         }
     }
     void drain(boolean finish)throws Exception{
@@ -85,6 +86,8 @@ final class Movie {
             format.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
             encoder=MediaCodec.createEncoderByType("video/avc");
             encoder.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
+            if(audioTrack<0)throw new IOException("No audio track");
+            AudioGuard.skipPreroll(audio);
             input=encoder.createInputSurface();encoder.start();
             gl=new FrameGL(job,width,height,w/(float)h);
             gl.start(input);
@@ -119,6 +122,7 @@ final class Movie {
             long target=job.duration+delta;
             if(target-last>65){drain(false);gl.repeat(target-33);}
             encoder.signalEndOfInputStream();drain(true);audioTo(target*1000);
+            if(!wroteAudio)throw new IOException("No audio samples. MP4 not saved.");
             mux.stop();
         }finally{
             if(decoder!=null)decoder.release();

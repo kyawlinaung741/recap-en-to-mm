@@ -18,7 +18,7 @@ final class Handset {
     final EditText key;
     final Map<String,View> fields=new LinkedHashMap<>();
     final JSONObject layout=new JSONObject();
-    final Button start;
+    final Button start, quickStart;
     final Runnable tick=this::update;
     Handset(Studio s){
         ui=s;m=ui.m;
@@ -40,6 +40,8 @@ final class Handset {
         key=new EditText(m);key.setHint("Gemini API key");
         key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setSaveEnabled(false);key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);panel.addView(key);
+        quickStart=ui.button(panel,"Start / Resume",true,v->begin());
+        ui.label(panel,"အသံ၊ ဗီဒီယိုနဲ့ စာတန်း ဆက်တင်များ",15);
         input("textModel","Gemini text model","gemini-2.5-flash");
         input("voiceModel","Gemini voice model","gemini-2.5-flash-preview-tts");
         choose("speaker","Gemini TTS","Charon","Kore","Puck","Sulafat","Leda","Orus");
@@ -91,10 +93,14 @@ final class Handset {
         for(Iterator<String> i=layout.keys();i.hasNext();){String k=i.next();o.put(k,layout.get(k));}
         return o;
     }
+    void openDub(){
+        if(!PhoneService.running)((Spinner)fields.get("task")).setSelection(2);
+        open();
+    }
     void open(){dialog.show();scroll.scrollTo(0,0);update();}
     void update(){
         progressStop();
-        progress.setText(PhoneService.status);start.setEnabled(!PhoneService.running);
+        progress.setText(PhoneService.status);start.setEnabled(!PhoneService.running);quickStart.setEnabled(!PhoneService.running);
         if(dialog.isShowing())progress.postDelayed(tick,800);
     }
     void progressStop(){progress.removeCallbacks(tick);}

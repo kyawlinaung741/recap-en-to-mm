@@ -1,6 +1,21 @@
-# Recap Myanmar Android 0.3
+# Recap Myanmar Android 0.4
 
 Android 10+ test build. Update both the APK and PC Bridge. The desktop app still launches via RUN.bat.
+
+## VPN မသုံးဘဲ ချိတ်နည်း
+
+- **Wi-Fi တူရင်** VPN ပိတ်ပြီး `mobile/PC-Bridge.bat` မှာ PC ရဲ့ LAN IPv4 ကို ရွေးပါ။ Internet Bridge မလိုပါ။
+- **Wi-Fi မတူရင်** အောက်က Internet Bridge ကို စမ်းနိုင်ပါတယ်။ ဖုန်းမှာ Tailscale မလိုပါ။ PC နဲ့ ဖုန်းနှစ်ခုလုံး အင်တာနက်ရဖို့ လိုပါတယ်။
+
+1. v0.4 APK နဲ့ PC ZIP နှစ်ခုလုံး သုံးပါ။ ZIP ကို ဖိုင်တွဲသစ်မှာ ဖြည်ပါ။ ပထမဆုံး PC တပ်ဆင်ခြင်းအတွက် Python 3.12 နဲ့ `INSTALL_REQUIREMENTS.bat` လိုပါတယ်။ Dub အတွက် .env ထည့်ပါ။
+2. ZIP ဖြည်ထားတဲ့ ဖိုင်တွဲထဲက **START-INTERNET.bat** ကို ဖွင့်ပါ။ Windows မှာ cloudflared မရှိသေးရင် ထည့်မလားမေးပါမယ်။ ထည့်မယ်ဆို Y ရွေးပါ။ winget မရှိရင် [Cloudflare](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) မှ Windows cloudflared ထည့်ပြီး ပြန်ဖွင့်ပါ။
+3. ချိတ်ဆက်မှု စဖို့ သဘောတူရင် Start Internet Bridge မှာ Y နဲ့ Enter နှိပ်ပါ။ PC ပေါ်က QR ကို ဖုန်းကင်မရာနဲ့ ဖတ်ပြီး WEB နဲ့စတဲ့ စာကြောင်းတစ်ခုလုံးကို ကူးပါ။ Website သွားစရာမလိုပါ။
+4. APK → PC Studio မှာ ကုဒ်ထည့်ပြီး Refresh နှိပ်ပါ။ အရင်ဆုံး အရေးမကြီးတဲ့ MP4 အတိုနဲ့ Split စမ်းပါ။ PC ကို ဖွင့်ထားပါ။ ပြီးရင် PC မှာ Ctrl+C နှိပ်ပိတ်ပါ။ နောက်တစ်ခါဖွင့်ရင် ကုဒ်အသစ် သုံးပါ။
+5. မရရင် PC ရဲ့ outbound TCP 7844 ခွင့်ပြုထားမထားနဲ့ ဖုန်းက trycloudflare.com ကို ချိတ်နိုင်မနိုင် စစ်ပါ။ Router port forwarding မလိုပါ။ Quick Tunnel က စမ်းသပ်သုံးဖို့ဖြစ်ပြီး လိုင်းအမြဲရဖို့ အာမခံမရှိပါ။ PC မှာ .cloudflared/config.yaml ရှိရင် Quick Tunnel နဲ့ မကိုက်နိုင်ပါ။
+
+**ကိုယ်ရေးလုံခြုံမှု** Internet Bridge သည် Cloudflare မှတစ်ဆင့် ယာယီ public address တစ်ခု ထုတ်ပေးပါတယ်။ ကုဒ်ရှိသူတိုင်းက လက်ရှိအလုပ်၊ ဖိုင်နဲ့ API quota ကို သုံးနိုင်ပါတယ်။ Cloudflare က HTTPS ဖြည်ပေးတာကြောင့် ဖိုင်နဲ့ token ကို မြင်နိုင်ပါတယ်။ ကိုယ်ရေးကိုယ်တာဗီဒီယို၊ အရေးကြီးဖိုင်တွေ မပို့ပါနဲ့။ ကုဒ်နဲ့ QR ကို မမျှဝေပါနဲ့။
+
+Internet upload ကို 2 MiB စီခွဲပြီး မအောင်မြင်တဲ့အပိုင်းကို နောက်ထပ်နှစ်ကြိမ် စမ်းပါတယ်။ အပြီးတိုင်ပျက်ရင် Batch ကို အရင်စစ်ပြီး မရောက်သေးတဲ့ ဖိုင်ပြန်တင်ပါ။ App သို့မဟုတ် PC ပိတ်ပြီးရင် အပိုင်းကနေ ပြန်စလို့မရပါ။ LAN နဲ့ Internet launcher ကို သီးသန့် session တွေအဖြစ် သုံးပါတယ်။
 
 ## Batch နှင့် Overlay Editor
 
@@ -12,7 +27,7 @@ Android 10+ test build. Update both the APK and PC Bridge. The desktop app still
 - Next MP4 နဲ့ ဖိုင်ပြောင်းကြည့်ပါ။ Preview က နေရာချဖို့ နမူနာဖြစ်လို့ စာသား၊ အရောင်၊ blur နဲ့ အရွယ်အစားတွေဟာ PC နောက်ဆုံးရလဒ်နဲ့ ကွာနိုင်ပါတယ်။ ရာခိုင်နှုန်းအလိုက် တူညီတဲ့ layout ကို batch တစ်ခုလုံး သုံးပါတယ်။
 - Start နှိပ်ပြီး ဖိုင်ပို့ချိန်မှာ ဖုန်းကိုဖွင့်ထားပါ။ Batch စာရင်းကနေ ဖိုင်တစ်ခုချင်း ရပ်၊ ပြန်စ၊ စာပြင်၊ ဒေါင်းလုပ်လုပ်နိုင်ပါတယ်။ ပြီးတဲ့ဖိုင်အားလုံးကို Batch download နဲ့ ယူနိုင်ပါတယ်။ လက်ရှိဆက်တင်နဲ့ ပြန်ထုတ်မယ် ခလုတ်က ရွေးထားတဲ့ အလုပ်တစ်ခုအတွက်ပဲ ဖြစ်ပါတယ်။
 
-## Wi-Fi မတူရင် / မိုဘိုင်းဒေတာ သုံးရင်
+## Tailscale သုံးချင်သူများအတွက်သာ
 
 1. PC နဲ့ Android နှစ်ခုစလုံးမှာ [Tailscale](https://tailscale.com/download) ထည့်ပြီး တူညီတဲ့ private tailnet ထဲ ဝင်ထားပါ။ PC နဲ့ ဖုန်းမှာ VPN ချိတ်ထားပါ။
 2. PC-Bridge.bat ဖွင့်ပြီး PC ရဲ့ Tailscale IPv4 (100.x.x.x) ကို ရွေးပါ။ LAN ရော VPN ပါ တစ်ပြိုင်တည်း လက်ခံချင်ရင် PC ရဲ့ IP နှစ်ခုကို space ခြားပြီး ရိုက်ပါ။ ဥပမာ `192.168.1.15 100.88.12.4` နေရာမှာ ကိုယ့်စက်ရဲ့ IP တွေ အစားထိုးပါ။ Enter ပဲနှိပ်ရင် ပထမ IP တစ်ခုတည်း သုံးပါတယ်။
@@ -51,10 +66,9 @@ Mute takes precedence. No automatic speed correction in offline mode. Share acts
 ### Scope and privacy
 
 Single operator, one render worker shared across listeners. Sessions retain all uploaded jobs until the server exits. Review, stopped and failed jobs let the next queued job run. Stop/resume is
-within the same PC session. A restart creates a fresh code. Keep this personal bridge off the public
-internet. It uses an ephemeral TLS certificate, a 128-bit certificate fingerprint prefix and a random
+within the same PC session. A restart creates a fresh code. Do not port forward. LAN/VPN mode uses an ephemeral TLS certificate, a 128-bit certificate fingerprint prefix and a random
 session token. Use trusted files only. Only local MP4 files with known size up to 8 GiB can upload.
-Anyone with the pairing string and LAN access can use this session and its API quota.
+Anyone with the pairing string and network access can use this session and its API quota.
 Whisper runs on PC (model download on first use); transcript and narration may go to Google/Microsoft.
 Gemini quotas and charges can apply. No free GPU service, shared backend or public release signing.
 Delete jobs manually when no longer needed. Network handoff requires the appropriate pairing code and Refresh. In-progress uploads are not resumable. The PC must remain running. Only allow trusted devices. No separate user accounts.
@@ -64,7 +78,7 @@ Delete jobs manually when no longer needed. Network handoff requires the appropr
 Use JDK 17+, SDK platform 35 and build-tools 35.0.0. Set ANDROID_HOME and run
 `bash mobile/build.sh`. It creates a debug-signed APK. Keep signing keys private.
 With the PC dependencies plus cryptography installed, run `python mobile/test_bridge.py`
-and `python -m unittest discover -s tests` from the repository root.
+and `python mobile/test_internet.py`, then `python -m unittest discover -s tests` from the repository root.
 The bridge tests exercise HTTPS, auth denial, real FFmpeg splitting, editing, and the render
 worker with a synthetic cached WAV. They do not call paid services.
 

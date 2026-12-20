@@ -49,10 +49,10 @@ final class Studio {
         dialog.setContentView(scroll);
         dialog.setOnDismissListener(d->progressStop());
         button(panel,"‹   Recap Studio",false,v->dialog.dismiss());
-        label(panel,"PC STUDIO    /    LAN + VPN",20);
-        label(panel,"PC မှာ mobile/PC-Bridge.bat ဖွင့်ပြီး ကုဒ်ထည့်ပါ။ Wi-Fi မတူရင် Tailscale IP ကုဒ်သုံးပါ။",14);
+        label(panel,"PC STUDIO    /    LAN + Internet",20);
+        label(panel,"Wi-Fi တူရင် PC-Bridge.bat သုံးပါ။ VPN မသုံးဘဲ အဝေးကချိတ်ဖို့ PC-Internet.bat ဖွင့်ပြီး WEB ကုဒ်ကို ထည့်ပါ။ Cloudflare မှတစ်ဆင့် ပို့မှာမို့ လျှို့ဝှက်ဖိုင်တွေ မသုံးပါနဲ့။",14);
         code=new EditText(m);
-        code.setHint("IP   PIN   TOKEN");
+        code.setHint("WEB …   /   IP PIN TOKEN");
         code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         code.setSaveEnabled(false);
         panel.addView(code);
@@ -376,8 +376,12 @@ final class Studio {
         final SSLSocketFactory factory;
         Client(String pair)throws Exception{
             String[] parts=pair.split("\\s+");
+            if(parts.length==3&&"WEB".equals(parts[0])&&
+                parts[1].matches("[a-z0-9-]{1,63}\\.trycloudflare\\.com")&&parts[2].matches("[a-f0-9]{48}")){
+                host=parts[1];token=parts[2];pin=null;factory=null;return;
+            }
             if(parts.length!=3||!parts[0].matches("[0-9.]+")||!parts[1].matches("[a-f0-9]{32}")||
-                !parts[2].matches("[a-f0-9]{24}"))throw new IOException("IP PIN TOKEN");
+                !parts[2].matches("[a-f0-9]{24}"))throw new IOException("WEB code or IP PIN TOKEN");
             host=parts[0];pin=parts[1];token=parts[2];
             SSLContext ctx=SSLContext.getInstance("TLS");
             ctx.init(null,new TrustManager[]{new X509TrustManager(){
@@ -398,8 +402,10 @@ final class Studio {
             factory=ctx.getSocketFactory();
         }
         HttpsURLConnection connect(String path)throws Exception{
-            HttpsURLConnection c=(HttpsURLConnection)URI.create("https://"+host+":8765"+path).toURL().openConnection(Proxy.NO_PROXY);
-            c.setSSLSocketFactory(factory);
+            HttpsURLConnection c=(HttpsURLConnection)URI.create("https://"+host+(pin==null?"":":8765")+path).toURL().openConnection(Proxy.NO_PROXY);
+            if(factory!=null)c.setSSLSocketFactory(factory);
+            c.setUseCaches(false);
+            c.setRequestProperty("Accept-Encoding","identity");
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(12000); c.setReadTimeout(90000);
             c.setRequestProperty("Authorization","Bearer "+token);
@@ -426,7 +432,52 @@ final class Studio {
             String id=call("/logo",new JSONObject().put("png",Base64.encodeToString(png.toByteArray(),Base64.NO_WRAP)),null).getString("id");
             opts.put("logoID",id);
         }
+        JSONObject response(HttpsURLConnection c)throws Exception{
+            if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());
+            try(BufferedReader in=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))){
+                return new JSONObject(in.readLine());
+            }
+        }
+        JSONObject chunks(JSONObject opts,Uri source)throws Exception{
+            String key=UUID.randomUUID().toString().replace("-","");
+            String config=Base64.encodeToString(opts.toString().getBytes("UTF-8"),Base64.NO_WRAP);
+            try(AssetFileDescriptor fd=m.getContentResolver().openAssetFileDescriptor(source,"r")){
+                long size=fd.getLength();
+                if(size<12||size>8589934592L)throw new IOException("Use a local MP4 up to 8 GB");
+                byte[] block=new byte[2*1024*1024];
+                try(DataInputStream in=new DataInputStream(fd.createInputStream())){
+                    for(long offset=0;offset<size;){
+                        int length=(int)Math.min(block.length,size-offset);
+                        in.readFully(block,0,length);
+                        JSONObject answer=null;
+                        for(int attempt=0;attempt<3;attempt++){
+                            if(closed||stopUploads)throw new InterruptedIOException("Stopped");
+                            String label=uploading+"  "+(offset*100/size)+"%"+(attempt==0?"":"  Retry "+attempt);
+                            m.runOnUiThread(()->progress.setText(label));
+                            HttpsURLConnection c=connect("/chunks/"+key+"/"+offset+"/"+size);
+                            try{
+                                c.setRequestMethod("POST");c.setDoOutput(true);
+                                if(offset==0)c.setRequestProperty("X-Options",config);
+                                c.setRequestProperty("Content-Type","application/octet-stream");
+                                c.setFixedLengthStreamingMode(length);
+                                try(OutputStream out=c.getOutputStream()){out.write(block,0,length);}
+                                answer=response(c);
+                                break;
+                            }catch(IOException e){
+                                if(attempt==2||e instanceof SSLHandshakeException)throw e;
+                                Thread.sleep(1200L*(attempt+1));
+                            }finally{c.disconnect();}
+                        }
+                        offset+=length;
+                        if(offset==size)return answer;
+                        if(answer==null||answer.optLong("next")!=offset)throw new IOException("Upload interrupted");
+                    }
+                }
+            }
+            throw new EOFException();
+        }
         JSONObject call(String path,JSONObject data,Uri source)throws Exception{
+            if(source!=null&&pin==null)return chunks(data,source);
             HttpsURLConnection c=connect(path);
             try{
                 if(data!=null){
@@ -449,10 +500,7 @@ final class Studio {
                         try(OutputStream out=c.getOutputStream()){out.write(json);}
                     }
                 }
-                if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());
-                try(BufferedReader in=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))){
-                    return new JSONObject(in.readLine());
-                }
+                return response(c);
             }finally{c.disconnect();}
         }
         JSONObject download(String id,int index,String name)throws Exception{
@@ -460,7 +508,10 @@ final class Studio {
             ContentResolver resolver=m.getContentResolver();
             Uri uri=null;boolean done=false;
             try{
-                if(c.getResponseCode()!=200||c.getContentLengthLong()<=0)throw new IOException("Refresh");
+                if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());
+                String reported=c.getHeaderField("X-Recap-Size");
+                long length=reported==null?c.getContentLengthLong():Long.parseLong(reported);
+                if(length<=0)throw new IOException("Refresh");
                 String type=name.endsWith(".mp4")?"video/mp4":name.endsWith(".srt")?"application/x-subrip":"audio/wav";
                 ContentValues v=new ContentValues();
                 v.put(MediaStore.Downloads.DISPLAY_NAME,name);
@@ -470,7 +521,7 @@ final class Studio {
                 uri=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
                 if(uri==null)throw new IOException("storage");
                 try(InputStream in=c.getInputStream();OutputStream out=resolver.openOutputStream(uri)){
-                    transfer(in,out,c.getContentLengthLong(),"Download");
+                    transfer(in,out,length,"Download");
                 }
                 v.clear();v.put(MediaStore.Downloads.IS_PENDING,0);
                 if(resolver.update(uri,v,null,null)!=1)throw new IOException("storage");

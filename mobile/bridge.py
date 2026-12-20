@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import time
+import hashlib
 import io
 import re
 import datetime as dt
@@ -186,6 +188,9 @@ class Studio:
             with self.lock:
                 self.state = previous
             raise
+        self.accept(folder, data, options)
+
+    def accept(self, folder, data, options):
         with self.lock:
             self.name = str(data.get("name") or folder.name)[:100]
             self.folder, self.options = folder, options
@@ -391,10 +396,76 @@ def save_logo(data):
         return {"id":key}
 
 
+CHUNK = 2 * 1024 * 1024
+
+
+class Transfers:
+    """A lost response can be retried, including the one that enqueues the job."""
+    def __init__(self, batch):
+        self.batch = batch
+        self.lock = threading.Lock()
+        self.pending = {}
+        self.finished = {}
+
+    def expire(self, all_files=False):
+        with self.lock:
+            for key, part in list(self.pending.items()):
+                if all_files or time.monotonic() - part["updated"] > 1800:
+                    part["path"].unlink(missing_ok=True)
+                    del self.pending[key]
+
+    def put(self, key, offset, total, block, data):
+        if not re.fullmatch("[a-f0-9]{32}", key) or not 12 <= total <= LIMIT:
+            raise ValueError("id or size")
+        if not 0 <= offset < total or offset % CHUNK or len(block) != min(CHUNK, total-offset):
+            raise ValueError("length or offset")
+        digest = hashlib.sha256(block).digest()
+        with self.lock:
+            if key in self.finished:
+                job, last = self.finished[key]
+                if (offset,total,digest) != last:
+                    raise ValueError("finished")
+                return self.batch.status(job)
+            if key not in self.pending:
+                if offset or block[4:8] != b"ftyp" or len(self.pending)>=16:
+                    raise ValueError("start")
+                options = settings(data)
+                root = ROOT / "jobs/mobile"
+                root.mkdir(parents=True,exist_ok=True)
+                if shutil.disk_usage(root).free < total + 100*1024**2:
+                    raise ValueError("storage")
+                temp = Path(tempfile.mkdtemp(dir=root,prefix="recap-")) / "source.part"
+                self.pending[key] = dict(path=temp, data=data, options=options, total=total, next=0,
+                                         updated=time.monotonic(),last=None)
+            part = self.pending[key]
+            if part["last"] == (offset,total,digest):
+                return {"next":part["next"]}
+            if total != part["total"] or offset != part["next"]:
+                raise ValueError("order")
+            path = part["path"]
+            with path.open("r+b" if path.exists() else "wb") as f:
+                f.seek(offset)
+                f.write(block)
+                f.truncate()
+            end = offset+len(block)
+            if end < total:
+                part.update(next=end,last=(offset,total,digest),updated=time.monotonic())
+                return {"next":end}
+            path.replace(path.with_name("source.mp4"))
+            del self.pending[key]
+            job = Studio(self.batch)
+            job.accept(path.parent,part["data"],part["options"])
+            with self.batch.lock:
+                self.batch.items[path.parent.name] = job
+            self.finished[key] = (path.parent.name,(offset,total,digest))
+            return self.batch.status(path.parent.name)
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(90)
-        self.request = self.server.context.wrap_socket(self.request, server_side=True)
+        if self.server.context is not None:
+            self.request = self.server.context.wrap_socket(self.request, server_side=True)
         super().setup()
 
     def finish(self):
@@ -402,6 +473,10 @@ class Handler(BaseHTTPRequestHandler):
             super().finish()
         finally:
             self.request.close()
+
+    def end_headers(self):
+        self.send_header("Cache-Control","private, no-store, no-transform")
+        super().end_headers()
 
     def reply(self, data):
         blob = json.dumps(data).encode()
@@ -431,13 +506,20 @@ class Handler(BaseHTTPRequestHandler):
                     path = studio.files[int(index)]
                 with path.open("rb") as file:
                     self.send_response(200)
+                    self.send_header("Content-Type","application/octet-stream")
+                    self.send_header("X-Recap-Size", str(path.stat().st_size))
                     self.send_header("Content-Length", str(path.stat().st_size))
                     self.end_headers()
                     shutil.copyfileobj(file, self.wfile)
                 return
             if self.command == "POST" and self.path == "/logo" and 0 < length <= 2097152:
                 return self.reply(save_logo(json.loads(self.rfile.read(length))))
-            if self.command == "POST" and self.path == "/upload":
+            if self.command == "POST" and self.path.startswith("/chunks/") and 0 < length <= CHUNK:
+                _, _, key, offset, total = self.path.split("/")
+                data = json.loads(base64.b64decode(self.headers["X-Options"])) if offset=="0" else {}
+                block = self.rfile.read(length)
+                return self.reply(self.server.transfers.put(key,int(offset),int(total),block,data))
+            if self.command == "POST" and self.path == "/upload" and self.server.context is not None:
                 data = json.loads(base64.b64decode(self.headers["X-Options"]))
                 return self.reply(batch.upload(self.rfile, length, data))
             if self.command == "POST" and self.path == "/action" and 0 < length <= 65536:
@@ -477,6 +559,7 @@ def server(host, port=8765, batch=None):
     http.token = secrets.token_hex(12)
     http.pin = cert.fingerprint(hashes.SHA256()).hex()[:32]
     http.batch = batch or Batch()
+    http.transfers = Transfers(http.batch)
     return http
 
 
@@ -514,7 +597,7 @@ def pairing(codes):
         label.configure(image=label.image)
     for code in codes:
         host = code.split()[0]
-        mode = "VPN" if ipaddress.ip_address(host) in NETWORKS[-1] else "LAN"
+        mode = "Internet" if host=="WEB" else ("VPN" if ipaddress.ip_address(host) in NETWORKS[-1] else "LAN")
         tk.Button(win,text=mode+"   "+host,command=lambda c=code:show(c)).pack(fill="x")
     show(codes[0])
     tk.Label(win,text="Scan with the phone camera and copy the text to PC Studio.").pack()

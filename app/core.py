@@ -460,7 +460,7 @@ def trim_edge_silence(
     target: Path,
     *,
     keep_lead: float = 0.05,
-    keep_tail: float = 0.20,
+    keep_tail: float | None = 0.20,
     min_duration: float = 0.0,
     threshold_db: float = -50.0,
 ) -> tuple[Path, float]:
@@ -494,7 +494,7 @@ def trim_edge_silence(
     if not loud.size:
         return source, duration
     start = max(0.0, loud[0] * window / rate - keep_lead)
-    end = min(duration, (loud[-1] + 1) * window / rate + keep_tail)
+    end = duration if keep_tail is None else min(duration, (loud[-1] + 1) * window / rate + keep_tail)
     if end - start < min_duration:
         end = min(duration, start + min_duration)
         start = max(0.0, end - min_duration)
@@ -1756,6 +1756,14 @@ class EdgeSmartSync:
             raise FileNotFoundError(f"smart_sync_plan.json မတွေ့ပါ: {plan_file}")
 
         plan = load_json(plan_file)
+        cached_segments = {}
+        if self.full_movie_dub:
+            from recap_planner import align_cached_whisper_plan
+            aligned = align_cached_whisper_plan(plan, source, self.log, self.should_stop)
+            if aligned.get("segments") is not plan.get("segments"):
+                # The original visual windows identify the reusable, untrimmed WAVs.
+                cached_segments = {s["source_index"]: s for s in normalize_segments(plan)}
+            plan = aligned
         segments = normalize_segments(plan)
         paths = make_paths(self.job_dir)
         checkpoint = self._checkpoint_load(paths)
@@ -1803,6 +1811,9 @@ class EdgeSmartSync:
         audio_parts: list[Path] = []
         producer_state = {"cursor": 0.0, "source_cursor": 0.0, "tts_total": 0.0, "frames_done": 0}
         short_pauses = bool(self.short_pauses)
+        align_onset = self.full_movie_dub and provider == "edge_tts"
+        if align_onset:
+            self.log("🎙️ Aligning Edge TTS onset to source speech (20 ms safety margin)")
         tts_total = 0.0
         encoders = ffmpeg_encoders(self.ffmpeg) if self.render_final_video else set()
         # Prefer Intel QSV on the verified UHD 630, then NVIDIA NVENC, then CPU.
@@ -1817,9 +1828,10 @@ class EdgeSmartSync:
             idx = int(seg["segment_id"])
             if self.should_stop():
                 raise InterruptedError("STOP requested — လက်ရှိပြီးထားတာတွေ checkpoint ထဲသိမ်းထားပါတယ်။")
-            base = segment_basename(seg)
+            cache_seg = cached_segments.get(seg["source_index"], seg)
+            base = segment_basename(cache_seg)
             dst = paths.tts_parts / f"{base}.wav"
-            fp = segment_fingerprint(seg, fingerprint_voice)
+            fp = segment_fingerprint(cache_seg, fingerprint_voice)
             with checkpoint_lock:
                 rec = dict(checkpoint["audio"].get(base, {}))
             reusable = rec.get("fingerprint") == fp and dst.is_file() and dst.stat().st_size > 1000
@@ -1857,14 +1869,22 @@ class EdgeSmartSync:
                 with checkpoint_lock:
                     checkpoint["audio"][base] = {
                         "fingerprint": fp, "file": str(dst), "duration": round(duration, 3),
-                        "video_start": seg["video_start"], "video_end": seg["video_end"],
+                        "video_start": cache_seg["video_start"], "video_end": cache_seg["video_end"],
                         "text": seg["narration"],
                     }
                     atomic_write_json(paths.checkpoint, checkpoint)
                 self.log(f"✅ {base}.wav = {duration:.2f}s")
             producer_state["tts_total"] += duration
             part = dst
-            if short_pauses:
+            if align_onset:
+                # Hybrid follows actual clip length. Never put leading silence back
+                # to meet a speed floor, and retain the tail unless opted into trimming.
+                folder = "tts_parts_aligned_short" if short_pauses else "tts_parts_aligned"
+                part, duration = trim_edge_silence(
+                    dst, paths.tts_parts.parent / folder / dst.name,
+                    keep_lead=0.02, keep_tail=0.20 if short_pauses else None,
+                )
+            elif short_pauses:
                 window = float(seg["video_end"]) - float(seg["video_start"])
                 part, duration = trim_edge_silence(
                     dst, paths.tts_parts.parent / "tts_parts_short" / dst.name,
@@ -1989,7 +2009,7 @@ class EdgeSmartSync:
         audio_parts = [Path(item["audio_file"]) for item in timing]
         tts_total = float(producer_state["tts_total"])
         cursor = float(producer_state["cursor"])
-        if short_pauses:
+        if short_pauses and not align_onset:
             self.log(f"✂️ Short pauses: Edge TTS silence trimmed · voice {tts_total / 60:.1f} → {cursor / 60:.1f} min (~0.25 s between lines; picture never cut for it)")
         if self.full_movie_dub:
             self.log("🔗 Hybrid Full Movie Sync — retiming dialogue windows only; preserving all other scenes...")

@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import wave
 from pathlib import Path
 from typing import Any, Optional
 
@@ -365,8 +366,12 @@ class WhisperTimestampService:
                 raise RuntimeError("FFmpeg could not split long Whisper audio: " + (split.stderr or "")[-1000:])
             chunks = sorted(Path(td).glob("chunk_*.wav"))
             if not chunks: raise RuntimeError("FFmpeg produced no audio chunks for Whisper.")
+            # FFmpeg cuts at packet boundaries, not necessarily at chunk_seconds.
+            elapsed_samples = 0
             for i, chunk in enumerate(chunks):
-                offset = i * chunk_seconds
+                offset = elapsed_samples / 16000
+                with wave.open(str(chunk), "rb") as wav:
+                    elapsed_samples += wav.getnframes()
                 print(f"🎙️ Whisper chunk {i+1}/{len(chunks)} | {self._fmt_clock(offset)}", flush=True)
                 part = self._transcribe_faster(str(chunk), vad_filter=vad_filter)
                 if not part.get("segments") and vad_filter:

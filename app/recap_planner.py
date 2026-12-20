@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 import unicodedata
+import wave
+from bisect import bisect_right
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable
@@ -35,6 +37,7 @@ SENTENCE_UNIT_GAP = 1.5         # a pause this long always ends a line
 # narration units split at its midpoint.
 BOUNDARY_PROFILE = "v2_full_coverage_midpoint"
 WHISPER_MODEL = "small.en"
+WHISPER_CLOCK = "source_pts_v1"
 WHISPER_LANGUAGE = "en"
 # Any source language (2026-10-17, user: "don't fix Whisper to English"): an English video keeps small.en (and
 # its old jobs keep their transcript and translation); any other language is heard by the multilingual medium
@@ -355,20 +358,40 @@ def _probe_audio_duration(ffprobe: str, source: Path) -> float | None:
 
 def _prepare_whisper_audio(ffmpeg: str, source: Path, job_dir: Path, video_duration: float, log: LogFn) -> Path:
     """Decode the video-length audio to a reusable 16 kHz mono WAV for local Whisper."""
-    out = job_dir / "_whisper_audio_16k.wav"
-    if out.is_file() and out.stat().st_size > 4096:
-        log(f"♻️ Whisper trimmed audio reuse: {out.name}")
+    frames = round(video_duration * 16000)
+    if frames <= 0:
+        raise ValueError("Whisper needs a positive video duration")
+    key = _source_fingerprint_for_mode(source, WHISPER_CLOCK)[:16]
+    out = job_dir / f"_whisper_audio_{WHISPER_CLOCK}_{key}.wav"
+    partial = out.with_suffix(".partial.wav")
+
+    def valid(path: Path) -> bool:
+        try:
+            with wave.open(str(path), "rb") as wav:
+                return (wav.getparams()[:4] == (1, 2, 16000, frames)
+                        and path.stat().st_size >= 44 + frames * 2)
+        except (OSError, wave.Error, EOFError):
+            return False
+
+    if valid(out):
+        log(f"♻️ Whisper source-clock audio reuse: {out.name}")
         return out
+    # WAV has no presentation timestamps. Materialize gaps and overlaps in PCM
+    # before discarding PTS, otherwise small AAC discontinuities accumulate.
     cmd = [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(source), "-map", "0:a:0", "-vn",
-        "-t", f"{video_duration:.6f}",
-        "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(out),
+        "-af", f"aresample=16000:async=1:first_pts=0:min_hard_comp=0.005,apad,atrim=end_sample={frames}",
+        "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(partial),
     ]
-    log(f"✂️ Preparing Whisper audio: trim to video duration {video_duration:.3f}s")
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if proc.returncode != 0 or not out.is_file():
-        raise RuntimeError("Whisper audio preparation failed:\n" + (proc.stderr or "")[-3000:])
+    log(f"🎙️ Aligning Whisper audio to source timestamps ({video_duration:.3f}s)")
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if proc.returncode != 0 or not valid(partial):
+            raise RuntimeError("Whisper audio preparation failed:\n" + (proc.stderr or "")[-3000:])
+        partial.replace(out)
+    finally:
+        partial.unlink(missing_ok=True)
     return out
 
 
@@ -971,6 +994,58 @@ def assign_full_coverage_boundaries(units: list[dict[str, Any]], video_duration:
         unit.setdefault("video_start", 0.0 if i == 0 else out[i - 1]["video_end"])
         unit.setdefault("video_end", round(float(unit["speech_end"]), 3))
     return out
+
+
+def _legacy_audio_clock(source: Path, should_stop: Callable[[], bool]) -> list[tuple[float, float]]:
+    """Map decoded PCM seconds in an old Whisper WAV to source presentation time."""
+    import av
+
+    changes = [(0.0, 0.0)]
+    elapsed = 0.0
+    with av.open(str(source)) as media:
+        origin = (media.start_time or 0) / av.time_base
+        for i, frame in enumerate(media.decode(media.streams.audio[0])):
+            if i % 1024 == 0 and should_stop():
+                raise InterruptedError("STOP requested during Whisper clock alignment")
+            if frame.pts is not None:
+                delta = frame.time - origin - elapsed
+                if abs(delta - changes[-1][1]) > 0.001:
+                    changes.append((elapsed, delta))
+            elapsed += frame.samples / frame.sample_rate
+    return changes
+
+
+def align_cached_whisper_plan(plan: dict[str, Any], source: Path, log: LogFn,
+                              should_stop: Callable[[], bool]) -> dict[str, Any]:
+    """Retain edits and translations. Only unmarked local Whisper plans used raw PCM time."""
+    if (plan.get("whisper_clock") or
+            (plan.get("translation_rules") or {}).get("timestamp_authority") != "local-whisper"):
+        return plan
+    log("🎙️ Checking cached Whisper timestamps against source audio PTS...")
+    changes = _legacy_audio_clock(source, should_stop)
+    aligned = dict(plan, whisper_clock=WHISPER_CLOCK)
+    if len(changes) == 1:
+        return aligned
+    duration = float(plan["source_duration"])
+    # Overlapping packets can move PTS backward. Hold time until it catches up.
+    floors = [0.0]
+    for i in range(1, len(changes)):
+        floors.append(max(floors[-1], changes[i][0] + changes[i - 1][1]))
+
+    def presentation(t: float) -> float:
+        i = bisect_right(changes, (t, math.inf)) - 1
+        return round(min(duration, max(floors[i], t + changes[i][1])), 3)
+
+    units = []
+    for row in plan["segments"]:
+        start = presentation(max(0.0, float(row["gemini_start"])))
+        end = presentation(max(0.0, float(row["gemini_end"])))
+        units.append(dict(row, speech_start=start, speech_end=end, gemini_start=start, gemini_end=end,
+                          timestamp=f"{_fmt_ts(start)} --> {_fmt_ts(end)}"))
+    aligned["segments"] = assign_full_coverage_boundaries(units, duration)
+    log(f"✅ Cached Whisper aligned to source PTS: {len(changes)-1} corrections, "
+        f"final offset {changes[-1][1]:+.3f}s")
+    return aligned
 
 
 def _batch_by_size(items: list[dict[str, Any]], *, max_items: int, max_chars: int) -> list[list[dict[str, Any]]]:
@@ -2021,6 +2096,7 @@ class RecapPlanBuilder:
             )
             whisper_media = _prepare_whisper_audio(self.ffmpeg, source, job_dir, duration, self.log)
             transcript = whisper.transcribe(str(whisper_media), duration)
+            transcript["whisper_clock"] = WHISPER_CLOCK
             transcript["source_title"] = source_title or source.stem
             transcript["backend"] = transcript.get("backend") or "faster-whisper"
             transcript["model"] = whisper_model
@@ -2245,6 +2321,8 @@ class RecapPlanBuilder:
             story_context=story_context,
         )
         plan["standalone_source_path"] = str(source)
+        if transcript.get("whisper_clock"):
+            plan["whisper_clock"] = transcript["whisper_clock"]
         plan["segmentation_profile"] = segmentation_profile
         plan["boundary_profile"] = BOUNDARY_PROFILE
         plan["translation_direction"] = direction

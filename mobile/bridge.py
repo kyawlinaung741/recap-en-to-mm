@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import time
 import hashlib
+import hmac
 import io
 import re
 import datetime as dt
@@ -487,30 +488,52 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(blob)
 
     def handle_api(self):
+        # Confirm a temporary Internet address still belongs to this session
+        # before a paired phone sends its bearer token.
+        if (self.command=="GET" and getattr(self.server,"auto",False)
+                and re.fullmatch(r"/verify/[0-9a-f]{32}",self.path)):
+            proof = hmac.digest(self.server.token.encode(),self.path.encode(),"sha256")
+            return self.reply({"proof":base64.b64encode(proof).decode()})
         token = self.headers.get("Authorization", "")
         if not secrets.compare_digest(token.encode(), ("Bearer " + self.server.token).encode()):
             return self.send_error(403)
         batch = self.server.batch
         try:
             length = int(self.headers.get("Content-Length", 0))
+            if self.command=="GET" and self.path=="/auto" and getattr(self.server,"auto",False):
+                # Only the pinned private LAN listener supplies updated Internet credentials.
+                return self.reply({"web":getattr(self.server,"web","") if self.server.context else ""})
             if self.command == "GET" and (self.path == "/status" or self.path.startswith("/status/")):
                 return self.reply(batch.status(self.path[8:]))
             if self.command == "GET" and self.path == "/completed":
                 return self.reply(batch.downloads())
-            if self.command == "GET" and self.path.startswith("/files/"):
-                _, _, job, index = self.path.split("/")
+            if self.command == "GET" and self.path.startswith(("/files/","/slice/")):
+                pieces = self.path.split("/")
+                partial = pieces[1]=="slice"
+                offset = int(pieces.pop()) if partial else 0
+                _, _, job, index = pieces
                 studio = batch.get(job)
                 with studio.lock:
                     if not studio.folder or studio.folder.name != job or studio.state != "done":
                         raise ValueError("refresh")
                     path = studio.files[int(index)]
                 with path.open("rb") as file:
+                    stat = os.fstat(file.fileno())
+                    total = stat.st_size
+                    if not 0 <= offset < total:
+                        return self.send_error(416)
+                    count = min(2*CHUNK,total-offset) if partial else total
                     self.send_response(200)
                     self.send_header("Content-Type","application/octet-stream")
-                    self.send_header("X-Recap-Size", str(path.stat().st_size))
-                    self.send_header("Content-Length", str(path.stat().st_size))
+                    self.send_header("X-Recap-Size", str(total))
+                    self.send_header("X-Recap-Version", str(stat.st_mtime_ns))
+                    self.send_header("Content-Length", str(count))
                     self.end_headers()
-                    shutil.copyfileobj(file, self.wfile)
+                    file.seek(offset)
+                    if partial:
+                        self.wfile.write(file.read(count))
+                    else:
+                        shutil.copyfileobj(file, self.wfile)
                 return
             if self.command == "POST" and self.path == "/logo" and 0 < length <= 2097152:
                 return self.reply(save_logo(json.loads(self.rfile.read(length))))
@@ -536,18 +559,25 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = handle_api
 
 
-def server(host, port=8765, batch=None):
+def server(host, port=8765, batch=None, identity=None):
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
-    key = rsa.generate_private_key(65537, 2048)
+    saved = identity is not None and identity.exists()
+    if saved:
+        info = json.loads(identity.read_text(encoding="ascii"))
+        key = serialization.load_pem_private_key(info["key"].encode(),password=None)
+    else:
+        key = rsa.generate_private_key(65537, 2048)
     now = dt.datetime.now(dt.timezone.utc)
     name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Recap Myanmar")])
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
             .serial_number(x509.random_serial_number()).not_valid_before(now-dt.timedelta(days=1))
-            .not_valid_after(now+dt.timedelta(days=30))
+            .not_valid_after(now+dt.timedelta(days=3650 if identity is not None else 30))
             .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address(host))]), False)
             .sign(key, hashes.SHA256()))
+    if saved and info["ip"]==host:
+        cert = x509.load_pem_x509_certificate(info["cert"].encode())
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     with tempfile.TemporaryDirectory() as tmp:
         pem = Path(tmp) / "server.pem"
@@ -556,7 +586,19 @@ def server(host, port=8765, batch=None):
         ctx.load_cert_chain(str(pem))
     http = ThreadingHTTPServer((host, port), Handler)
     http.context = ctx
-    http.token = secrets.token_hex(12)
+    http.token = info["token"] if saved else secrets.token_hex(12)
+    if identity is not None and (not saved or info["ip"]!=host):
+        try:
+            identity.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+            with tempfile.NamedTemporaryFile(dir=identity.parent,delete=False) as f:
+                f.write(json.dumps(dict(ip=host,token=http.token,
+                    key=key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption()).decode(),
+                    cert=cert.public_bytes(serialization.Encoding.PEM).decode())).encode())
+            Path(f.name).replace(identity)
+        except Exception:
+            http.server_close()
+            raise
     http.pin = cert.fingerprint(hashes.SHA256()).hex()[:32]
     http.batch = batch or Batch()
     http.transfers = Transfers(http.batch)
@@ -597,7 +639,7 @@ def pairing(codes):
         label.configure(image=label.image)
     for code in codes:
         host = code.split()[0]
-        mode = "Internet" if host=="WEB" else ("VPN" if ipaddress.ip_address(host) in NETWORKS[-1] else "LAN")
+        mode = "Auto" if host=="AUTO" else "Internet" if host=="WEB" else ("VPN" if ipaddress.ip_address(host) in NETWORKS[-1] else "LAN")
         tk.Button(win,text=mode+"   "+host,command=lambda c=code:show(c)).pack(fill="x")
     show(codes[0])
     tk.Label(win,text="Scan with the phone camera and copy the text to PC Studio.").pack()

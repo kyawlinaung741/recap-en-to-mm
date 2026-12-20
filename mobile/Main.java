@@ -131,6 +131,7 @@ public class Main extends Activity {
         label("နောက်ထပ် keyframe မှာ ဖြတ်တဲ့အတွက် အချိန်အနည်းငယ် ကွာနိုင်ပါတယ်။",13,MUTED,12);
         duration=number("စိတ်ကြိုက် စက္ကန့် (5–7200)");
         studio=new Studio(this);
+        column.post(studio::startup);
         Button remote=button("PC Studio   •   AI အသံပြန်သွင်းမယ်",true);
         row(remote,dp(56),20);
         remote.setOnClickListener(v->{

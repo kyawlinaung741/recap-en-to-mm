@@ -1,8 +1,20 @@
-# Recap Myanmar Android 0.4
+# Recap Myanmar Android 0.5
 
 Android 10+ test build. Update both the APK and PC Bridge. The desktop app still launches via RUN.bat.
 
-## VPN မသုံးဘဲ ချိတ်နည်း
+## v0.5 • AUTO တစ်ကြိမ်ချိတ်နည်း
+
+1. ဖုန်းမှာ v0.5 APK ထည့်ပြီး PC မှာ v0.5 ZIP ကို သီးသန့်ဖြည်ပါ။ ပထမဆုံးဆို Python 3.12၊ INSTALL_REQUIREMENTS.bat နဲ့ FFmpeg တပ်ဆင်ပါ။ Dub အတွက် .env ကို ပြင်ပါ။ အရင် Bridge တွေကို ပိတ်ထားပါ။
+2. PC မှာ **START-AUTO.bat** တစ်ခုပဲ ဖွင့်ပါ။ Internet အတွက် cloudflared ထည့်မလား မေးရင် Y နှိပ်ပါ။ Enable Internet fallback မှာ Y နဲ့ Enter နှိပ်ပါ။ LAN ပဲသုံးချင်ရင် Enter ပဲနှိပ်ပါ။ Firewall က မေးရင် Private network မှာ TCP 8765 ကို ကိုယ့်ဖုန်းကနေ ခွင့်ပြုပါ။
+3. LAN + Internet ready ပေါ်လာရင် QR ကို ဖုန်းကင်မရာနဲ့ ဖတ်ပါ။ **AUTO** နဲ့စတဲ့ စာကြောင်းတစ်ခုလုံးကို ကူးပါ။ APK → PC Studio မှာ ကုဒ်ထည့်ပြီး Refresh နှိပ်ပါ။ VPN မလိုပါ။ “LAN only” ဆိုရင် Internet မရသေးပါ။ နောက်ကျပြီး လိပ်စာအသစ် ရလာရင် Wi-Fi တူနေတုန်း Refresh ထပ်နှိပ်ပါ။
+4. AUTO • LAN သို့မဟုတ် AUTO • Internet ပေါ်လာရင် နောက်တစ်ခါ အက်ပ်ဖွင့်တာနဲ့ သိမ်းထားတဲ့ကုဒ်ကို သုံးပြီး ချိတ်ပါမယ်။ LAN ကို အရင်စမ်းပါတယ်။ Wi-Fi တူနေလည်း PC မရောက်နိုင်ရင် Internet ကနေ သွားနိုင်ပါတယ်။ Mobile Data ကုန်နိုင်ပါတယ်။ အလုပ်လုပ်နေချိန် ဖုန်းမှာ အက်ပ်ကိုဖွင့်ထားပြီး PC မှာ Bridge ဖွင့်ထားပါ။ PC ကို sleep မဝင်အောင်ထားပါ။
+5. Upload ကို 2 MiB၊ download ကို 4 MiB စီ ခွဲထားပါတယ်။ တစ်ပိုင်းမအောင်မြင်ရင် လမ်းကြောင်း ပြန်စစ်ပြီး နှစ်ကြိမ်အထိ ထပ်စမ်းပါတယ်။ ဖုန်းအက်ပ် သို့မဟုတ် Bridge ပိတ်ပြီးမှ ဖိုင်တစ်ဝက်ကနေ ပြန်စလို့မရပါ။ PC မှာ ပြီးထားတဲ့ဖိုင်တွေ jobs/mobile မှာ ရှိပါတယ်။
+6. PC Bridge ပြန်ဖွင့်ရင် Cloudflare လိပ်စာပြောင်းပါတယ်။ PC ရဲ့ LAN IP မပြောင်းရင် အိမ် Wi-Fi ပေါ်မှာ အက်ပ်ပြန်ဖွင့်တာနဲ့ အသစ်ကို သိမ်းပေးပါတယ်။ အဝေးမှာရှိစဉ် PC ပြန်စတာ၊ LAN IP ပြောင်းတာ၊ ဖုန်းဒေတာရှင်းတာတို့မှာ AUTO ကုဒ်အသစ် ပြန်ထည့်ရနိုင်ပါတယ်။ LAN IP မပြောင်းအောင် router မှာ DHCP reservation သုံးနိုင်ပါတယ်။
+7. ဖုန်းဘက်က သိမ်းထားတဲ့ကုဒ် ဖျက်ချင်ရင် **Forget** သုံးပါ။ ကုဒ်ပေါက်ကြားရင် PC Bridge အားလုံးပိတ်ပြီး PC ဖိုင်တွဲထဲက Command Prompt မှာ `START-AUTO.bat --reset` လုပ်ပြီး Y နှိပ်ပါ။ ထို့နောက် ပြန်ချိတ်ပါ။
+
+**လုံခြုံရေး** AUTO ကုဒ်ကို ဖုန်းမှာ Android Keystore သုံးပြီး သိမ်းပါတယ်။ PC ရဲ့ ကိုယ်ရေးဖိုင် `%LOCALAPPDATA%/RecapMyanmar/auto-private.json` ကို မမျှဝေပါနဲ့။ Cloudflare ဘက်က Internet လမ်းကြောင်းရဲ့ ဖိုင်နဲ့ ယာယီကုဒ်ကို မြင်နိုင်ပါတယ်။ အရေးကြီးဖိုင်ဆို Internet fallback ကို ပိတ်ပါ။ AUTO ကုဒ်နဲ့ QR ကို မျှဝေပါနဲ့။ အလုပ်ပြီးရင် Ctrl+C နဲ့ ပိတ်ပါ။
+
+## တစ်လမ်းချင်း သီးသန့်သုံးနည်း (AUTO နဲ့ တွဲဖွင့်ဖို့ မလိုပါ)
 
 - **Wi-Fi တူရင်** VPN ပိတ်ပြီး `mobile/PC-Bridge.bat` မှာ PC ရဲ့ LAN IPv4 ကို ရွေးပါ။ Internet Bridge မလိုပါ။
 - **Wi-Fi မတူရင်** အောက်က Internet Bridge ကို စမ်းနိုင်ပါတယ်။ ဖုန်းမှာ Tailscale မလိုပါ။ PC နဲ့ ဖုန်းနှစ်ခုလုံး အင်တာနက်ရဖို့ လိုပါတယ်။
@@ -71,14 +83,13 @@ session token. Use trusted files only. Only local MP4 files with known size up t
 Anyone with the pairing string and network access can use this session and its API quota.
 Whisper runs on PC (model download on first use); transcript and narration may go to Google/Microsoft.
 Gemini quotas and charges can apply. No free GPU service, shared backend or public release signing.
-Delete jobs manually when no longer needed. Network handoff requires the appropriate pairing code and Refresh. In-progress uploads are not resumable. The PC must remain running. Only allow trusted devices. No separate user accounts.
+Delete jobs manually when no longer needed. Manual modes use separate pairing codes. AUTO shares the queue and transfers across LAN and Internet; avoid changing launcher during a job. In-progress uploads are not resumable. The PC must remain running. Only allow trusted devices. No separate user accounts.
 
 ### Build and verification
 
 Use JDK 17+, SDK platform 35 and build-tools 35.0.0. Set ANDROID_HOME and run
 `bash mobile/build.sh`. It creates a debug-signed APK. Keep signing keys private.
-With the PC dependencies plus cryptography installed, run `python mobile/test_bridge.py`
-and `python mobile/test_internet.py`, then `python -m unittest discover -s tests` from the repository root.
+With the PC dependencies plus cryptography installed, run `python mobile/test_auto.py`, `python mobile/test_bridge.py` and `python mobile/test_internet.py`, then `python -m unittest discover -s tests` from the repository root.
 The bridge tests exercise HTTPS, auth denial, real FFmpeg splitting, editing, and the render
 worker with a synthetic cached WAV. They do not call paid services.
 

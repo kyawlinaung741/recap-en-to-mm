@@ -9,7 +9,7 @@ tmp=$(mktemp -d)
 "$b/aapt2" link -I "$a" --manifest AndroidManifest.xml -o "$tmp/app.apk" "$tmp/res.zip"
 compiler=(javac)
 if [[ -n ${ECJ:-} ]]; then compiler=(java -jar "$ECJ"); fi
-"${compiler[@]}" -encoding UTF-8 -source 8 -target 8 -classpath "$a" -d "$tmp" Main.java Studio.java LayoutEditor.java
+"${compiler[@]}" -encoding UTF-8 -source 8 -target 8 -classpath "$a" -d "$tmp" Main.java Studio.java LayoutEditor.java PairStore.java
 "$b/d8" --min-api 29 --lib "$a" --output "$tmp" "$tmp"/mm/recap/studio/*.class
 cd "$tmp"
 zip -q app.apk classes.dex

@@ -19,6 +19,16 @@ import org.json.*;
 
 final class Studio {
     final Main m;
+    final PairStore pairStore;
+    final TextView route;
+    volatile String saved="";
+    volatile long lastLanFailure;
+    volatile long networkGeneration;
+    android.net.ConnectivityManager connectivity;
+    android.net.ConnectivityManager.NetworkCallback callback;
+    boolean autoRetry;
+    final Runnable retryConnect=this::tryRetry;
+    void tryRetry(){if(dialog.isShowing()&&!active)refresh();}
     final JSONObject layout=new JSONObject();
     android.graphics.Bitmap logoImage;
 
@@ -41,6 +51,7 @@ final class Studio {
 
     Studio(Main parent){
         m=parent;
+        pairStore=new PairStore(m);
         dialog=new Dialog(m,android.R.style.Theme_Material_NoActionBar);
         scroll=new ScrollView(m);
         panel=box(); scroll.addView(panel);
@@ -49,14 +60,28 @@ final class Studio {
         dialog.setContentView(scroll);
         dialog.setOnDismissListener(d->progressStop());
         button(panel,"‹   Recap Studio",false,v->dialog.dismiss());
-        label(panel,"PC STUDIO    /    LAN + Internet",20);
-        label(panel,"Wi-Fi တူရင် PC-Bridge.bat သုံးပါ။ VPN မသုံးဘဲ အဝေးကချိတ်ဖို့ PC-Internet.bat ဖွင့်ပြီး WEB ကုဒ်ကို ထည့်ပါ။ Cloudflare မှတစ်ဆင့် ပို့မှာမို့ လျှို့ဝှက်ဖိုင်တွေ မသုံးပါနဲ့။",14);
+        label(panel,"PC STUDIO    /    AUTO",20);
+        label(panel,"START-AUTO.bat က AUTO ကုဒ်ကို တစ်ခါထည့်ပါ။ LAN မရရင် Cloudflare မှတစ်ဆင့် ပို့ပါမယ်။ လျှို့ဝှက်ဖိုင်တွေ မသုံးပါနဲ့။",14);
         code=new EditText(m);
-        code.setHint("WEB …   /   IP PIN TOKEN");
+        saved=pairStore.read();
+        code.setHint(saved.isEmpty()?"AUTO …  /  WEB …  /  IP PIN TOKEN":"Paired  •  ကုဒ်အသစ်ထည့်ရန်");
+        code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         code.setSaveEnabled(false);
         panel.addView(code);
         button(panel,"ချိတ်ဆက်မယ်  /  Refresh",false,v->refresh());
+        route=label(panel,saved.isEmpty()?"":"AUTO  •  Saved",14);
+        code.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence v,int a,int b,int c){}
+            public void onTextChanged(CharSequence v,int a,int b,int c){if(v.length()>0)progressStop();}
+            public void afterTextChanged(android.text.Editable v){}
+        });
+        button(panel,"ချိတ်ဆက်ကုဒ် ဖျက်မယ်  /  Forget",false,v->{
+            if(active)return;
+            progressStop();pairStore.forget();saved="";job="";line=0;code.setText("");
+            code.setHint("AUTO …  /  WEB …  /  IP PIN TOKEN");route.setText("");
+            clearStatus();
+        });
         progress=label(panel,"",15);
         stopBatch=button(panel,"နောက်ထပ်ဖိုင်ပို့တာ ရပ်မယ်",false,v->stopUploads=true);
         stopBatch.setVisibility(View.GONE);
@@ -189,9 +214,30 @@ final class Studio {
         if("split".equals(o.getString("mode")))o.put("logo",false);
         return o.put("seconds",o.getString("mode").equals("split")?m.partSeconds():60);
     }
-    void open(){dialog.show();scroll.scrollTo(0,0);if(!active&&!code.getText().toString().isEmpty())refresh();}
-    void progressStop(){progress.removeCallbacks(poll);}
-    void close(){closed=true;progressStop();dialog.dismiss();}
+    void clearStatus(){progress.setText("");results.removeAllViews();}
+    void open(){dialog.show();scroll.scrollTo(0,0);if(!active&&(!saved.isEmpty()||code.length()>0))refresh();}
+    void startup(){
+        if(closed)return;
+        connectivity=m.getSystemService(android.net.ConnectivityManager.class);
+        callback=new android.net.ConnectivityManager.NetworkCallback(){
+            public void onAvailable(android.net.Network network){
+                lastLanFailure=0;networkGeneration++;
+                m.runOnUiThread(()->{
+                    if(!closed&&dialog.isShowing()&&!active&&code.length()==0&&!saved.isEmpty()){
+                        progressStop();progress.postDelayed(retryConnect,650);
+                    }
+                });
+            }
+        };
+        try{connectivity.registerDefaultNetworkCallback(callback);}
+        catch(RuntimeException unavailable){callback=null;}
+        if(!saved.isEmpty()&&!active&&code.length()==0)refresh();
+    }
+    void progressStop(){progress.removeCallbacks(poll);progress.removeCallbacks(retryConnect);}
+    void close(){
+        closed=true;progressStop();dialog.dismiss();
+        if(callback!=null)connectivity.unregisterNetworkCallback(callback);
+    }
     void confirm(){
         if(m.source==null){progress.setText("ပင်မစာမျက်နှာမှာ MP4 ရွေးပါ");scroll.scrollTo(0,0);return;}
         try{
@@ -237,12 +283,26 @@ final class Studio {
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         active=true;progressStop();code.setEnabled(false);upload.setEnabled(false);
         progress.setText("ချိတ်ဆက်နေပါတယ်…");
-        String pair=code.getText().toString().trim();
+        String entered=code.getText().toString().trim();
+        String pair=entered.isEmpty()?saved:entered;
+        if(pair.isEmpty()){
+            finish();progress.setText("PC က AUTO ကုဒ်ကို ထည့်ပါ။");return;
+        }
+        if(!entered.isEmpty())lastLanFailure=0;
         new Thread(()->{
             try{
-                JSONObject answer=work.execute(new Client(pair));
+                Client client=new Client(pair);
+                JSONObject answer=work.execute(client);
+                if(client.auto&&!client.pair().equals(saved)){
+                    pairStore.save(client.pair());
+                    saved=client.pair();
+                }
                 m.runOnUiThread(()->{
                     finish();
+                    if(client.auto){
+                        code.setText("");code.setHint("Paired  •  ကုဒ်အသစ်ထည့်ရန်");
+                    }
+                    autoRetry=false;
                     if(!closed)try{done.accept(answer);}catch(Exception e){failure(e);}
                 });
             }catch(Exception e){m.runOnUiThread(()->{finish();failure(e);});}
@@ -250,9 +310,14 @@ final class Studio {
     }
     void finish(){stopBatch.setVisibility(View.GONE);uploading="";dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);active=false;code.setEnabled(true);upload.setEnabled(true);}
     void failure(Exception e){
+        if(closed)return;
+        if(autoRetry&&dialog.isShowing()&&code.length()==0&&!saved.isEmpty()){
+            route.setText("AUTO  •  Reconnecting…");
+            progress.postDelayed(retryConnect,8000);
+        }
         progress.setText("မအောင်မြင်ပါ • "+e.getClass().getSimpleName()+" "+e.getMessage()+"\nPC၊ ကုဒ်နဲ့ Wi-Fi စစ်ပြီး Refresh နှိပ်ပါ။");
     }
-    void refresh(){String path=job.isEmpty()?"/status":"/status/"+job;run(c->c.call(path,null,null),this::show);}
+    void refresh(){if(active)return;autoRetry=true;String path=job.isEmpty()?"/status":"/status/"+job;run(c->c.call(path,null,null),this::show);}
     void action(String op){
         try{
             JSONObject cmd=new JSONObject().put("op",op).put("job",job);
@@ -371,10 +436,10 @@ final class Studio {
         });
     }
 
-    final class Client {
+    final class Endpoint {
         final String host,token,pin;
         final SSLSocketFactory factory;
-        Client(String pair)throws Exception{
+        Endpoint(String pair)throws Exception{
             String[] parts=pair.split("\\s+");
             if(parts.length==3&&"WEB".equals(parts[0])&&
                 parts[1].matches("[a-z0-9-]{1,63}\\.trycloudflare\\.com")&&parts[2].matches("[a-f0-9]{48}")){
@@ -408,8 +473,71 @@ final class Studio {
             c.setRequestProperty("Accept-Encoding","identity");
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(12000); c.setReadTimeout(90000);
-            c.setRequestProperty("Authorization","Bearer "+token);
+            if(!path.startsWith("/verify/"))c.setRequestProperty("Authorization","Bearer "+token);
             return c;
+        }
+    }
+
+    final class Client {
+        final boolean auto;
+        final String base;
+        Endpoint local,remote,selected;
+        long checked,generation;
+        Client(String pair)throws Exception{
+            auto=pair.startsWith("AUTO ");
+            if(!auto){
+                base="";
+                selected=new Endpoint(pair);
+                showRoute();return;
+            }
+            String[] p=pair.split("\\s+");
+            if(p.length!=4&&p.length!=6)throw new IOException("AUTO code");
+            base="AUTO "+p[1]+" "+p[2]+" "+p[3];
+            local=new Endpoint(p[1]+" "+p[2]+" "+p[3]);
+            if(local.pin==null)throw new IOException("LAN address");
+            if(p.length==6)remote=new Endpoint("WEB "+p[4]+" "+p[5]);
+            choose(false);
+        }
+        String pair(){return base+(remote==null?"":" "+remote.host+" "+remote.token);}
+        void showRoute(){
+            String name=(auto?"AUTO   •   ":"")+(selected.pin==null?"Internet":"LAN");
+            if(auto&&remote==null)name+="   •   LAN only";
+            String label=name;
+            m.runOnUiThread(()->route.setText(label));
+        }
+        void choose(boolean force)throws Exception{
+            long now=android.os.SystemClock.elapsedRealtime();
+            checked=now;generation=networkGeneration;
+            if(force||remote==null||lastLanFailure==0||now-lastLanFailure>7000){
+                HttpsURLConnection probe=local.connect("/auto");
+                probe.setConnectTimeout(1500);probe.setReadTimeout(2200);
+                try{
+                    String fresh=response(probe).getString("web");
+                    remote=fresh.isEmpty()?null:new Endpoint("WEB "+fresh);
+                    selected=local;lastLanFailure=0;showRoute();return;
+                }catch(IOException e){
+                    lastLanFailure=now;
+                    if(remote==null)throw e;
+                }finally{probe.disconnect();}
+            }
+            if(remote==null)throw new IOException("Open START-AUTO on LAN");
+            String path="/verify/"+UUID.randomUUID().toString().replace("-","");
+            HttpsURLConnection probe=remote.connect(path);
+            probe.setReadTimeout(9000);
+            try{
+                String proof=response(probe).getString("proof");
+                javax.crypto.Mac mac=javax.crypto.Mac.getInstance("HmacSHA256");
+                mac.init(new javax.crypto.spec.SecretKeySpec(remote.token.getBytes("UTF-8"),"HmacSHA256"));
+                if(!MessageDigest.isEqual(mac.doFinal(path.getBytes("UTF-8")),Base64.decode(proof,Base64.NO_WRAP)))
+                    throw new IOException("Refresh AUTO code");
+                selected=remote;showRoute();
+            }finally{probe.disconnect();}
+        }
+        HttpsURLConnection connect(String path)throws Exception{
+            if(auto&&(networkGeneration!=generation||(selected==remote&&android.os.SystemClock.elapsedRealtime()-checked>15000))){
+                choose(true);
+            }
+            return selected.connect(path);
         }
         void transfer(InputStream in,OutputStream out,long length,String name)throws IOException{
             byte[] buf=new byte[131072];long total=0;int last=-1;
@@ -454,8 +582,12 @@ final class Studio {
                             if(closed||stopUploads)throw new InterruptedIOException("Stopped");
                             String label=uploading+"  "+(offset*100/size)+"%"+(attempt==0?"":"  Retry "+attempt);
                             m.runOnUiThread(()->progress.setText(label));
-                            HttpsURLConnection c=connect("/chunks/"+key+"/"+offset+"/"+size);
+                            if(attempt>0&&auto){
+                                try{choose(true);}catch(IOException unavailable){if(attempt==2)throw unavailable;continue;}
+                            }
+                            HttpsURLConnection c=null;
                             try{
+                                c=connect("/chunks/"+key+"/"+offset+"/"+size);
                                 c.setRequestMethod("POST");c.setDoOutput(true);
                                 if(offset==0)c.setRequestProperty("X-Options",config);
                                 c.setRequestProperty("Content-Type","application/octet-stream");
@@ -464,9 +596,9 @@ final class Studio {
                                 answer=response(c);
                                 break;
                             }catch(IOException e){
-                                if(attempt==2||e instanceof SSLHandshakeException)throw e;
+                                if(attempt==2||(!auto&&e instanceof SSLHandshakeException))throw e;
                                 Thread.sleep(1200L*(attempt+1));
-                            }finally{c.disconnect();}
+                            }finally{if(c!=null)c.disconnect();}
                         }
                         offset+=length;
                         if(offset==size)return answer;
@@ -477,7 +609,14 @@ final class Studio {
             throw new EOFException();
         }
         JSONObject call(String path,JSONObject data,Uri source)throws Exception{
-            if(source!=null&&pin==null)return chunks(data,source);
+            if(source!=null&&(auto||selected.pin==null))return chunks(data,source);
+            try{return request(path,data,source);}
+            catch(IOException e){
+                if(!auto||data!=null||source!=null)throw e;
+                choose(true);return request(path,null,null);
+            }
+        }
+        JSONObject request(String path,JSONObject data,Uri source)throws Exception{
             HttpsURLConnection c=connect(path);
             try{
                 if(data!=null){
@@ -503,15 +642,50 @@ final class Studio {
                 return response(c);
             }finally{c.disconnect();}
         }
+        void slices(String path,OutputStream out)throws Exception{
+            long offset=0,length=-1;
+            String version=null;
+            while(length<0||offset<length){
+                if(closed)throw new InterruptedIOException();
+                byte[] bytes=null;
+                for(int attempt=0;attempt<3;attempt++){
+                    if(attempt>0){
+                        Thread.sleep(1200L*attempt);
+                        try{choose(true);}catch(IOException unavailable){if(attempt==2)throw unavailable;continue;}
+                    }
+                    HttpsURLConnection c=null;
+                    try{
+                        c=connect(path+"/"+offset);
+                        if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());
+                        long total=Long.parseLong(c.getHeaderField("X-Recap-Size"));
+                        String tag=c.getHeaderField("X-Recap-Version");
+                        if(total<=offset||tag==null||(length>=0&&(total!=length||!tag.equals(version))))
+                            throw new IOException("Output changed");
+                        length=total;version=tag;
+                        byte[] block=new byte[(int)Math.min(4194304L,total-offset)];
+                        try(DataInputStream in=new DataInputStream(c.getInputStream())){in.readFully(block);}
+                        bytes=block;break;
+                    }catch(IOException e){if(attempt==2)throw e;}
+                    finally{if(c!=null)c.disconnect();}
+                }
+                if(bytes==null)throw new IOException("Download interrupted");
+                out.write(bytes);offset+=bytes.length;
+                String msg="Download   "+(100*offset/length)+"%";
+                m.runOnUiThread(()->progress.setText(msg));
+            }
+        }
         JSONObject download(String id,int index,String name)throws Exception{
-            HttpsURLConnection c=connect("/files/"+id+"/"+index);
+            HttpsURLConnection c=auto?null:connect("/files/"+id+"/"+index);
             ContentResolver resolver=m.getContentResolver();
             Uri uri=null;boolean done=false;
             try{
-                if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());
-                String reported=c.getHeaderField("X-Recap-Size");
-                long length=reported==null?c.getContentLengthLong():Long.parseLong(reported);
-                if(length<=0)throw new IOException("Refresh");
+                long length=0;
+                if(!auto){
+                    if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());
+                    String reported=c.getHeaderField("X-Recap-Size");
+                    length=reported==null?c.getContentLengthLong():Long.parseLong(reported);
+                    if(length<=0)throw new IOException("Refresh");
+                }
                 String type=name.endsWith(".mp4")?"video/mp4":name.endsWith(".srt")?"application/x-subrip":"audio/wav";
                 ContentValues v=new ContentValues();
                 v.put(MediaStore.Downloads.DISPLAY_NAME,name);
@@ -520,15 +694,16 @@ final class Studio {
                 v.put(MediaStore.Downloads.IS_PENDING,1);
                 uri=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
                 if(uri==null)throw new IOException("storage");
-                try(InputStream in=c.getInputStream();OutputStream out=resolver.openOutputStream(uri)){
-                    transfer(in,out,length,"Download");
+                try(OutputStream out=resolver.openOutputStream(uri)){
+                    if(auto)slices("/slice/"+id+"/"+index,out);
+                    else try(InputStream in=c.getInputStream()){transfer(in,out,length,"Download");}
                 }
                 v.clear();v.put(MediaStore.Downloads.IS_PENDING,0);
                 if(resolver.update(uri,v,null,null)!=1)throw new IOException("storage");
                 done=true;
                 return new JSONObject().put("uri",uri.toString()).put("type",type);
             }finally{
-                c.disconnect();
+                if(c!=null)c.disconnect();
                 if(!done&&uri!=null)resolver.delete(uri,null,null);
             }
         }

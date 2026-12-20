@@ -14,11 +14,11 @@ from http.server import ThreadingHTTPServer
 from bridge import Batch, Handler, Transfers, pairing
 
 
-def origin():
+def origin(batch=None):
     http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     http.context = None
     http.token = secrets.token_hex(24)
-    http.batch = Batch()
+    http.batch = batch or Batch()
     http.transfers = Transfers(http.batch)
     return http
 

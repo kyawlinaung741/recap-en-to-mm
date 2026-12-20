@@ -22,7 +22,37 @@ public class Main extends Activity {
     int seconds=60;
     boolean busy;
     volatile boolean cancel;
-    Uri source;
+    Uri source, replacement, lastOutput;
+    CheckBox mute, single;
+    EditText duration, from, until;
+    Button audioPick, share;
+    Studio studio;
+    long chunkUs, trimStart, trimEnd;
+    boolean silent, oneFile;
+
+    EditText number(String hint){
+        EditText e=new EditText(this);
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        e.setHint(hint); e.setTextSize(15); row(e,-2,4); return e;
+    }
+    int numberOr(EditText e,int fallback){
+        String value=e.getText().toString().trim();
+        return value.isEmpty()?fallback:Integer.parseInt(value);
+    }
+    int partSeconds(){
+        int n=numberOr(duration,seconds);
+        if(n<5||n>7200)throw new IllegalArgumentException();
+        return n;
+    }
+    CheckBox check(String name){
+        CheckBox b=new CheckBox(this); b.setText(name);row(b,-2,4);return b;
+    }
+    void shareFile(Uri uri,String type){
+        Intent send=new Intent(Intent.ACTION_SEND).setType(type);
+        send.putExtra(Intent.EXTRA_STREAM,uri);
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(Intent.createChooser(send,"Share"));
+    }
 
     int dp(int n){ return Math.round(n*getResources().getDisplayMetrics().density); }
     GradientDrawable bg(int color){
@@ -66,8 +96,8 @@ public class Main extends Activity {
         });
         column.setPadding(dp(22),dp(26),dp(22),dp(32));
         label("RECAP   /   MYANMAR",13,MINT,0).setLetterSpacing(.15f);
-        label("Video Splitter",31,WHITE,8).setTypeface(Typeface.DEFAULT_BOLD);
-        label("ဖုန်းထဲမှာပဲ ဗီဒီယို အပိုင်းခွဲပါ",15,MUTED,3);
+        label("Recap Studio",31,WHITE,8).setTypeface(Typeface.DEFAULT_BOLD);
+        label("Offline editor   /   PC Studio",15,MUTED,3);
         FrameLayout frame=new FrameLayout(this); frame.setBackground(bg(PANEL));
         frame.setClipToOutline(true);
         ImageView icon=new ImageView(this); icon.setImageResource(getApplicationInfo().icon);
@@ -90,18 +120,51 @@ public class Main extends Activity {
         presets=new LinearLayout(this); row(presets,dp(50),10);
         for(int n:new int[]{30,60,180,300}){
             Button b=button(n<60?"30 s":n/60+" min",false); b.setTag(n);
-            b.setOnClickListener(v->choose(n));
+            b.setOnClickListener(v->{duration.setText("");choose(n);});
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-1,1);
             if(n!=30)p.leftMargin=dp(6);
             presets.addView(b,p);
         }
         choose(seconds);
         label("နောက်ထပ် keyframe မှာ ဖြတ်တဲ့အတွက် အချိန်အနည်းငယ် ကွာနိုင်ပါတယ်။",13,MUTED,12);
-        save=button("အပိုင်းခွဲပြီး သိမ်းမယ်",true); row(save,dp(56),20);
+        duration=number("စိတ်ကြိုက် စက္ကန့် (5–7200)");
+        studio=new Studio(this);
+        Button remote=button("PC Studio   •   AI အသံပြန်သွင်းမယ်",true);
+        row(remote,dp(56),20);
+        remote.setOnClickListener(v->{
+            if(!busy){player.pause(); studio.open();}
+        });
+        label("OFFLINE   /   MP4",13,MINT,24);
+        from=number("အစ စက္ကန့်  •  0");
+        until=number("အဆုံး စက္ကန့်  •  ဗီဒီယိုအဆုံးထိ");
+        single=check("မခွဲဘဲ တစ်ဖိုင်တည်း သိမ်းမယ်");
+        mute=check("အသံပိတ်မယ်");
+        audioPick=button("အသံအစားထိုးရန် M4A ရွေးပါ",false);
+        row(audioPick,dp(52),8);
+        audioPick.setOnClickListener(v->{
+            if(replacement!=null){
+                replacement=null;audioPick.setText("အသံအစားထိုးရန် M4A ရွေးပါ");
+            }else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"),2);
+        });
+        label("AAC အသံဖိုင်ကို ဖြတ်ထားတဲ့ ဗီဒီယိုအစကနေ ဖွင့်ပါမယ်။",13,MUTED,8);
+        save=button("ဖုန်းထဲမှာ သိမ်းမယ်",true); row(save,dp(56),20);
         status=label("Movies / Recap Myanmar",14,MINT,14);
+        share=button("နောက်ဆုံးဖိုင် မျှဝေမယ်",false);
+        row(share,dp(50),10); share.setVisibility(View.GONE);
+        share.setOnClickListener(v->shareFile(lastOutput,"video/mp4"));
         save.setOnClickListener(v->{
             if(busy){cancel=true; save.setEnabled(false);return;}
             if(source==null){pick.performClick();return;}
+            try{
+                trimStart=numberOr(from,0)*1000000L;
+                trimEnd=numberOr(until,Integer.MAX_VALUE)*1000000L;
+                if(trimStart<0||trimEnd<=trimStart)throw new IllegalArgumentException();
+                oneFile=single.isChecked(); silent=mute.isChecked();
+                if(!oneFile)partSeconds();
+            }catch(IllegalArgumentException e){status.setText("အချိန် ပြန်စစ်ပါ");return;}
+            chunkUs=oneFile?Long.MAX_VALUE:partSeconds()*1000000L;
+            share.setVisibility(View.GONE); lastOutput=null;
             player.pause(); cancel=false; toggle(true);
             status.setText("ပြင်ဆင်နေပါတယ်…");
             new Thread(this::split).start();
@@ -110,17 +173,23 @@ public class Main extends Activity {
     protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(request==2){
+            replacement=data.getData();mute.setChecked(false);
+            audioPick.setText("M4A ရွေးပြီး  •  ပြန်ဖြုတ်မယ်");return;
+        }
         source=data.getData(); player.setVisibility(View.VISIBLE); player.setVideoURI(source);
         pick.setText("ဗီဒီယို ပြောင်းရွေးမယ်"); status.setText("Movies / Recap Myanmar");
     }
     void toggle(boolean on){
+        for(View control:new View[]{audioPick,mute,single,from,until,duration})control.setEnabled(!on);
+        if(!on&&lastOutput!=null)share.setVisibility(View.VISIBLE);
         busy=on; pick.setEnabled(!on); save.setEnabled(true);
         for(int i=0;i<presets.getChildCount();i++) presets.getChildAt(i).setEnabled(!on);
-        save.setText(on?"ရပ်မယ်":"အပိုင်းခွဲပြီး သိမ်းမယ်");
+        save.setText(on?"ရပ်မယ်":"ဖုန်းထဲမှာ သိမ်းမယ်");
         if(on)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
-    protected void onDestroy(){cancel=true; player.stopPlayback(); super.onDestroy();}
+    protected void onDestroy(){cancel=true;if(studio!=null)studio.close(); player.stopPlayback(); super.onDestroy();}
 
     void split(){
         MediaExtractor video=new MediaExtractor(), audio=new MediaExtractor();
@@ -134,18 +203,36 @@ public class Main extends Activity {
                 String mime=f.getString(MediaFormat.KEY_MIME);
                 if(vf==null&&("video/avc".equals(mime)||"video/hevc".equals(mime))){
                     vf=f; video.selectTrack(i);
-                }else if(af==null&&mime.startsWith("audio/")){
+                }else if(!silent&&replacement==null&&af==null&&mime.startsWith("audio/")){
                     if(!"audio/mp4a-latm".equals(mime))throw new IllegalArgumentException();
                     af=f; audio.setDataSource(this,source,null); audio.selectTrack(i);
                 }
             }
-            if(vf==null||video.getSampleTime()<0)throw new IllegalArgumentException();
+            if(vf==null)throw new IllegalArgumentException();
+            if(trimStart>0)video.seekTo(trimStart,MediaExtractor.SEEK_TO_NEXT_SYNC);
+            long first=video.getSampleTime();
+            if(first<0||first>=trimEnd)throw new IllegalArgumentException();
+            long endLimit=Math.min(trimEnd,vf.getLong(MediaFormat.KEY_DURATION,Long.MAX_VALUE));
+            long offset=0;
+            if(!silent&&replacement!=null){
+                audio.setDataSource(this,replacement,null);
+                for(int i=0;i<audio.getTrackCount();i++){
+                    MediaFormat f=audio.getTrackFormat(i);
+                    if("audio/mp4a-latm".equals(f.getString(MediaFormat.KEY_MIME))){
+                        af=f; audio.selectTrack(i);break;
+                    }
+                }
+                if(af==null||audio.getSampleTime()<0)throw new IllegalArgumentException();
+                offset=first-audio.getSampleTime();
+            }else if(af!=null&&first>0){
+                audio.seekTo(first,MediaExtractor.SEEK_TO_NEXT_SYNC);
+            }
             String prefix="Recap_"+System.currentTimeMillis();
             ContentResolver resolver=getContentResolver();
             ByteBuffer buffer=ByteBuffer.allocateDirect(8*1024*1024);
-            while(video.getSampleTime()>=0&&!cancel){
+            while(video.getSampleTime()>=0&&video.getSampleTime()<endLimit&&!cancel){
                 long start=video.getSampleTime();
-                long base=af!=null&&audio.getSampleTime()>=0?Math.min(start,audio.getSampleTime()):start;
+                long base=af!=null&&audio.getSampleTime()>=0?Math.min(start,audio.getSampleTime()+offset):start;
                 String part=String.format(Locale.US,"Part %03d",count+1);
                 runOnUiThread(()->status.setText(part+"  •  သိမ်းနေပါတယ်…"));
                 ContentValues values=new ContentValues();
@@ -161,25 +248,26 @@ public class Main extends Activity {
                         MediaMuxer mux=new MediaMuxer(fd.getFileDescriptor(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
                         try{
                             mux.setOrientationHint(vf.getInteger(MediaFormat.KEY_ROTATION,0));
-                            int v=mux.addTrack(vf),a=af==null?-1:mux.addTrack(af);
+                            int v=mux.addTrack(vf),a=af==null||audio.getSampleTime()<0||audio.getSampleTime()+offset>=endLimit?-1:mux.addTrack(af);
                             mux.start();
                             while(!cancel&&video.getSampleTime()>=0){
                                 long t=video.getSampleTime();
-                                if(t-start>=seconds*1000000L&&(video.getSampleFlags()&MediaExtractor.SAMPLE_FLAG_SYNC)!=0)break;
-                                while(!cancel&&a>=0&&audio.getSampleTime()>=0&&audio.getSampleTime()<t)
-                                    copy(audio,mux,a,base,buffer);
+                                if(t>=endLimit)break;
+                                if(t-start>=chunkUs&&(video.getSampleFlags()&MediaExtractor.SAMPLE_FLAG_SYNC)!=0)break;
+                                while(!cancel&&a>=0&&audio.getSampleTime()>=0&&audio.getSampleTime()+offset<t)
+                                    copy(audio,mux,a,base-offset,buffer);
                                 copy(video,mux,v,base,buffer);
                             }
-                            long end=video.getSampleTime();
-                            while(!cancel&&a>=0&&audio.getSampleTime()>=0&&(end<0||audio.getSampleTime()<end))
-                                copy(audio,mux,a,base,buffer);
+                            long end=video.getSampleTime()<0?endLimit:Math.min(video.getSampleTime(),endLimit);
+                            while(!cancel&&a>=0&&audio.getSampleTime()>=0&&audio.getSampleTime()+offset<end)
+                                copy(audio,mux,a,base-offset,buffer);
                             if(cancel)break;
                             mux.stop();
                         }finally{mux.release();}
                     }
                     values.clear(); values.put(MediaStore.Video.Media.IS_PENDING,0);
                     if(resolver.update(file,values,null,null)!=1)throw new java.io.IOException();
-                    done=true; count++;
+                    done=true; lastOutput=file; count++;
                 }finally{if(!done)resolver.delete(file,null,null);}
             }
             message=cancel?"ရပ်လိုက်ပါပြီ":"ပြီးပါပြီ";

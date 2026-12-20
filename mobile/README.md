@@ -1,3 +1,55 @@
-# Recap Myanmar Android 0.1
-Standalone offline splitter. Build with JDK 17+, Android SDK Platform 35 and build tools 35.0.0. Set ANDROID_HOME and run bash build.sh. Uses a local debug key, unsuitable for distribution.
-Test on Android 10+ with a 90 second H.264/AAC MP4 with frequent keyframes. Select 30 s, export, check Movies/Recap Myanmar for playable clips, orientation and audio sync. Repeat with a silent video and cancel mid-export. Keep app foregrounded. Completed parts remain. Only first supported video and first audio track are used. No subtitles, overlays or AI dubbing yet.
+# Recap Myanmar Android 0.2
+
+Android 10+ test build. The existing PC app still launches via RUN.bat.
+
+## ဖုန်းမှာပဲ သုံးမယ်
+
+MP4 ရွေးပါ။ ကြာချိန်၊ အစနဲ့အဆုံးကို စက္ကန့်နဲ့ထည့်ပါ။ အချိန်မဖြည့်ရင် ဗီဒီယိုအစကနေ အဆုံးထိ သုံးပါတယ်။
+တစ်ဖိုင်တည်းသိမ်းတာ၊ အပိုင်းခွဲတာ၊ အသံပိတ်တာ၊ AAC ပါတဲ့ M4A အသံဖိုင်နဲ့ အစားထိုးတာ ရွေးနိုင်ပါတယ်။
+Movies/Recap Myanmar မှာ သိမ်းပါတယ်။ App ကို ဖွင့်ထားပါ။
+
+Offline stream copy uses H.264/HEVC and the first AAC track. Start and split move forward to keyframes.
+The replacement starts at the trimmed clip's beginning and stops at its end. A short recording leaves silence.
+Mute takes precedence. No automatic speed correction in offline mode. Share acts on the last completed clip.
+
+## PC Studio သုံးမယ်
+
+1. ZIP တစ်ခုလုံးဖြည်ပါ။ Windows PC မှာ Python 3.12 (64-bit) သွင်းထားပါ။
+   ပထမဆုံးအကြိမ် INSTALL_REQUIREMENTS.bat ဖွင့်ပါ။ FFmpeg၊ FFprobe နဲ့ Chromium လိုပါတယ်။
+2. Dub အတွက် .env.example ကို .env အဖြစ် ကူးပြီး GEMINI_API_KEY ထည့်ပါ။ Split အတွက် key မလိုပါ။
+   လိုဂိုသုံးရင် mobile/logo.png အဖြစ် ကိုယ့်ပုံကို ထည့်ပါ။
+3. PC နဲ့ ဖုန်းကို ကိုယ်ပိုင် Wi-Fi တစ်ခုတည်း ချိတ်ပါ။ mobile/PC-Bridge.bat ဖွင့်ပါ။
+   ပထမအကြိမ်မှာ cryptography နဲ့ qrcode ကို သွင်းပေးပါတယ်။ PC ရဲ့ Wi-Fi IPv4 ကိုရွေးပါ။
+   Firewall မှာ လိုအပ်ရင် Private network အတွက်သာ TCP 8765 ခွင့်ပြုပါ။
+4. PC ပေါ်က QR ကို ဖုန်းကင်မရာနဲ့ဖတ်ပြီး စာသားကို ကူးပါ။ QR မပေါ်ရင် IP PIN TOKEN စာကြောင်းကို ကူးပါ။
+   APK မှာ MP4 ရွေး၊ PC Studio နှိပ်၊ ကုဒ်ထည့်ပြီး Refresh နှိပ်ပါ။ ကုဒ်ကို အခြားသူဆီ မပေးပါနဲ့။
+5. dub သို့မဟုတ် split ရွေးပြီး ပို့ပါ။ မူရင်း MP4 အပြည့်ကို PC ဆီ ပို့ပါတယ်။
+   Split ကြာချိန်ကို ပင်မစာမျက်နှာမှာ ရွေးပါ။ Offline အသံနဲ့ ဖြတ်ချိန်ဆက်တင်တွေကို PC ဆီ မပို့ပါ။
+6. Review ဖွင့်ထားရင် ဘာသာပြန်ပြီးချိန်မှာ Edit narration နှိပ်ပါ။ တစ်ကြောင်းစီ Save နှိပ်ပြီးမှ စာကြောင်းပြောင်းပါ။
+   Render နှိပ်ရင် အသံနဲ့ ဗီဒီယို ထုတ်ပါတယ်။ Download ခလုတ်နဲ့ ဖုန်းရဲ့ Download/Recap Myanmar ထဲ သိမ်းပါ။
+7. PC window ကို အလုပ်ပြီးတဲ့အထိ ဖွင့်ထားပါ။ ချိတ်ဆက်မှုပြတ်ရင် တူညီတဲ့ကုဒ်နဲ့ Refresh ပြန်နှိပ်ပါ။
+   ပြီးချိန်မှာ Ctrl+C နဲ့ PC Bridge ကို ပိတ်ပါ။ ဖိုင်တွေက PC ရဲ့ jobs/mobile မှာ ကျန်ပါတယ်။
+
+### Scope and privacy
+
+Single operator, one active job per bridge. The phone can access only the latest job. Stop/resume is
+within the same PC session. A restart creates a fresh code. Keep this personal bridge off the public
+internet. It uses an ephemeral TLS certificate, a 128-bit certificate fingerprint prefix and a random
+session token. Use trusted files only. Only local MP4 files with known size up to 8 GiB can upload.
+Anyone with the pairing string and LAN access can use this session and its API quota.
+Whisper runs on PC (model download on first use); transcript and narration may go to Google/Microsoft.
+Gemini quotas and charges can apply. No free GPU service, shared backend or public release signing.
+Delete jobs manually when no longer needed. The PC app handles batch queues and free-position overlays;
+the phone has subtitle controls, fixed logo placement and preset top/bottom blur.
+
+### Build and verification
+
+Use JDK 17+, SDK platform 35 and build-tools 35.0.0. Set ANDROID_HOME and run
+`bash mobile/build.sh`. It creates a debug-signed APK. Keep signing keys private.
+With the PC dependencies plus cryptography installed, run `python mobile/test_bridge.py`
+and `python -m unittest discover -s tests` from the repository root.
+The bridge tests exercise HTTPS, auth denial, real FFmpeg splitting, editing, and the render
+worker with a synthetic cached WAV. They do not call paid services.
+
+On device, try a short non-sensitive H.264/AAC clip first. Check rotation, trim, replacement
+audio, cancel, share, Wi-Fi pairing, split and download before testing a short narrated dub.

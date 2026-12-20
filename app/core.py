@@ -329,13 +329,19 @@ _GRADE_PRONUNCIATIONS = {
 }
 
 
+# B and C also occur as character labels without the grade suffix.
+# Allow adjoining Myanmar particles, but leave Latin words and IDs intact.
+_STANDALONE_BC = re.compile(r"(?<![A-Za-z0-9_])[BC](?![A-Za-z0-9_])")
+_GRADE_LABEL = re.compile(r"(?<![A-Za-z])(?:SS|S|A|B|C)(?![A-Za-z])(?=\s*အဆင့်)")
+
+
 def normalize_grade_pronunciation(text: str) -> str:
-    """Expand standalone grade letters before TTS; keep subtitle/source text unchanged."""
-    value = str(text or "")
-    grade_pattern = re.compile(
-        r"(?<![A-Za-z])(?:SS|S|A|B|C)(?![A-Za-z])(?=\s*အဆင့်)"
-    )
-    return grade_pattern.sub(lambda match: _GRADE_PRONUNCIATIONS[match.group(0)], value)
+    """Expand grade labels and standalone B/C for the narrator only."""
+    def pronounce(match: re.Match) -> str:
+        return _GRADE_PRONUNCIATIONS[match.group(0)]
+
+    value = _GRADE_LABEL.sub(pronounce, str(text or ""))
+    return _STANDALONE_BC.sub(pronounce, value)
 
 
 
@@ -351,6 +357,9 @@ def segment_fingerprint(seg: dict[str, Any], voice: str) -> str:
         "video_end": seg["video_end"],
         "narration": seg["narration"],
     }
+    # Keep unrelated cached lines, but never reuse audio made before B/C expansion.
+    if _STANDALONE_BC.search(seg["narration"]):
+        payload["spoken"] = normalize_grade_pronunciation(spoken_text(seg["narration"]))
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 

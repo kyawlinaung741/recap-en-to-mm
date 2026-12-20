@@ -86,6 +86,28 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(core.spoken_text("ရတနာ (၁၀၀) ခု"), "ရတနာ (၁၀၀) ခု")
         self.assertEqual(core.without_english("ကျွန်တော်တို့ Sect က အင်အားကြီးတယ်"), "ကျွန်တော်တို့ က အင်အားကြီးတယ်")
 
+    def test_standalone_b_and_c_for_narration(self):
+        for source, expected in [
+            ("B", "ဘီ"), ("C", "စီ"), ("B၊ C", "ဘီ၊ စီ"),
+            ("Bက C ကိုတွေ့တယ်။", "ဘီက စီ ကိုတွေ့တယ်။"),
+            ("B အဆင့်၊ Cအဆင့်", "ဘီ အဆင့်၊ စီအဆင့်"),
+            ("A S SS အဆင့်", "A S အက်စ်အက်စ် အဆင့်"),
+            ("ABC BBC Cat B2 C_1", "ABC BBC Cat B2 C_1"),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(core.normalize_grade_pronunciation(core.spoken_text(source)), expected)
+
+    def test_letter_cache_refresh_preserves_other_lines_and_subtitles(self):
+        import hashlib
+        import json
+
+        for text, changed in [("B နဲ့ C", True), ("ABC", False), ("ဇာတ်လမ်း", False)]:
+            seg = dict(narration=text, video_start=0, video_end=1)
+            old = json.dumps(dict(seg, voice="voice"), ensure_ascii=False, sort_keys=True)
+            old_key = hashlib.sha256(old.encode()).hexdigest()
+            self.assertEqual(core.segment_fingerprint(seg, "voice") != old_key, changed)
+            self.assertEqual(seg["narration"], text)
+
     def test_the_render_names_the_line_it_stopped_at(self):
         source = (APP / "core.py").read_text(encoding="utf-8")
         self.assertIn("Edge TTS FAILED at segment {idx}", source)

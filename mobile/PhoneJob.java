@@ -25,6 +25,21 @@ final class PhoneJob {
         power=s.getSystemService(PowerManager.class);
     }
     void report(String text){service.report(prefix+text);}
+    boolean offline(){
+        android.net.ConnectivityManager cm=service.getSystemService(android.net.ConnectivityManager.class);
+        android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return caps==null||!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+    void awaitNetwork()throws Exception{
+        if(!offline())return;
+        report("အင်တာနက်စောင့်နေပါတယ် • Auto resume");
+        long until=SystemClock.elapsedRealtime()+600000;
+        while(offline()){
+            check();
+            if(SystemClock.elapsedRealtime()>until)throw new IOException("Offline • Start / Resume");
+            Thread.sleep(2000);
+        }
+    }
     void check()throws InterruptedException{
         if(PhoneService.cancel)throw new InterruptedException("Stopped");
         long now=SystemClock.elapsedRealtime();
@@ -60,7 +75,7 @@ final class PhoneJob {
         if(all!=null)for(File f:all)clear(f);
         file.delete();
     }
-    void publish(String name,String type,Output action)throws Exception{
+    Uri publish(String name,String type,Output action)throws Exception{
         ContentResolver r=service.getContentResolver();
         ContentValues v=new ContentValues();
         v.put(MediaStore.Downloads.DISPLAY_NAME,name);v.put(MediaStore.Downloads.MIME_TYPE,type);
@@ -73,7 +88,7 @@ final class PhoneJob {
             check();
             v.clear();v.put(MediaStore.Downloads.IS_PENDING,0);
             if(r.update(out,v,null,null)!=1)throw new IOException("Cannot save");
-            success=true;
+            success=true;return out;
         }finally{if(!success)r.delete(out,null,null);}
     }
     interface Output {void write(FileDescriptor dest)throws Exception;}
@@ -92,8 +107,7 @@ final class PhoneJob {
             if(info!=null&&info.moveToFirst())signature+=":"+info.getLong(0)+":"+info.getLong(1);
         }catch(RuntimeException ignored){}
         if(duration<=0)throw new IOException("Video duration missing");
-        String project=Speech.hash(signature+"|"+opt.getString("language")+"|"+opt.getString("model")+"|"+opt.getString("speaker")
-            +"|"+opt.getString("textModel")+"|"+opt.getString("voiceModel")+"|"+task);
+        String project=Speech.hash(signature+"|"+opt.getString("language")+"|"+opt.getString("model")+"|"+opt.getString("textModel")+"|"+task);
         folder=new File(service.getFilesDir(),"projects/"+project);
         if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Storage");
         String name="Recap_"+project.substring(0,5)+"_"+System.currentTimeMillis();
@@ -113,7 +127,14 @@ final class PhoneJob {
             }
             if(original||dub){
                 if(dub){report("Mixing voice…");new Narration(this,speech.cues).encode(voice);}
-                publish(name+".mp4","video/mp4",fd->new Movie(this,speech.cues).render(fd,dub?voice:null));
+                Uri output=publish(name+".mp4","video/mp4",fd->new Movie(this,speech.cues).render(fd,dub?voice:null));
+                String split=opt.getString("autoSplit");
+                if(dub&&!split.equals("Off")){
+                    report("Splitting • Movies/Recap Myanmar");
+                    Main.splitMedia(service,output,null,false,0,Long.MAX_VALUE,Long.parseLong(split)*1000000L,
+                        ()->PhoneService.cancel,this::report,file->{});
+                    check();
+                }
             }
             clear(folder);
         }finally{voice.delete();}

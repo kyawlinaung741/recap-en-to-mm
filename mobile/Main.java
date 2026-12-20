@@ -99,7 +99,7 @@ public class Main extends Activity {
         column.setPadding(dp(22),dp(26),dp(22),dp(32));
         label("RECAP   /   MYANMAR",13,MINT,0).setLetterSpacing(.15f);
         label("Recap Studio",31,WHITE,8).setTypeface(Typeface.DEFAULT_BOLD);
-        label("0.6.1   /   Standalone + PC Boost",15,MUTED,3);
+        label("0.7   /   Standalone + PC Boost",15,MUTED,3);
         FrameLayout frame=new FrameLayout(this); frame.setBackground(bg(PANEL));
         frame.setClipToOutline(true);
         ImageView icon=new ImageView(this); icon.setImageResource(getApplicationInfo().icon);
@@ -191,6 +191,7 @@ public class Main extends Activity {
         boolean openDub=request==1&&pendingDub;
         if(request==1)pendingDub=false;
         if(result!=RESULT_OK||data==null)return;
+        if(request==4&&data.getData()!=null){phone.loadKeys(data.getData());return;}
         if(request==3&&data.getData()!=null){studio.logo(data.getData());return;}
         if(request==2){
             replacement=data.getData();mute.setChecked(false);
@@ -224,11 +225,28 @@ public class Main extends Activity {
 
     static class AudioMissing extends Exception {private static final long serialVersionUID=1L;}
     void split(){
-        MediaExtractor video=new MediaExtractor(), audio=new MediaExtractor();
-        int count=0;
+        int[] count={0};
         String message="";
         try{
-            video.setDataSource(this,source,null);
+            splitMedia(this,source,replacement,silent,trimStart,trimEnd,chunkUs,()->cancel,
+                text->runOnUiThread(()->status.setText(text)),file->{lastOutput=file;count[0]++;});
+            message=cancel?"ရပ်လိုက်ပါပြီ":"ပြီးပါပြီ";
+        }catch(AudioMissing e){
+            message="ဒီအပိုင်းမှာ အသံဖတ်မရလို့ မသိမ်းပါ။ မူရင်း AAC အသံနဲ့ ဖြတ်ချိန်ကို စစ်ပါ။";
+        }catch(Exception e){
+            android.util.Log.e("Recap","Export failed",e);
+            message="မသိမ်းနိုင်ပါ။ MP4 (H.264/H.265 + AAC) နဲ့ နေရာလွတ် စစ်ပါ။";
+        }finally{
+            String result=message+"\n"+count[0]+" ပိုင်း သိမ်းပြီး  •  Movies / Recap Myanmar";
+            runOnUiThread(()->{toggle(false);status.setText(result);});
+        }
+    }
+    static void splitMedia(Context ctx,Uri source,Uri replacement,boolean silent,long trimStart,long trimEnd,long chunkUs,
+        java.util.function.BooleanSupplier stop,java.util.function.Consumer<String> progress,java.util.function.Consumer<Uri> saved)throws Exception{
+        MediaExtractor video=new MediaExtractor(), audio=new MediaExtractor();
+        int count=0;
+        try{
+            video.setDataSource(ctx,source,null);
             MediaFormat vf=null,af=null;
             for(int i=0;i<video.getTrackCount();i++){
                 MediaFormat f=video.getTrackFormat(i);
@@ -237,7 +255,7 @@ public class Main extends Activity {
                     vf=f; video.selectTrack(i);
                 }else if(!silent&&replacement==null&&af==null&&mime.startsWith("audio/")){
                     if(!"audio/mp4a-latm".equals(mime))throw new IllegalArgumentException();
-                    af=f; audio.setDataSource(this,source,null); audio.selectTrack(i);
+                    af=f; audio.setDataSource(ctx,source,null); audio.selectTrack(i);
                 }
             }
             if(vf==null)throw new IllegalArgumentException();
@@ -247,7 +265,7 @@ public class Main extends Activity {
             long endLimit=Math.min(trimEnd,vf.getLong(MediaFormat.KEY_DURATION,Long.MAX_VALUE));
             long offset=0;
             if(!silent&&replacement!=null){
-                audio.setDataSource(this,replacement,null);
+                audio.setDataSource(ctx,replacement,null);
                 for(int i=0;i<audio.getTrackCount();i++){
                     MediaFormat f=audio.getTrackFormat(i);
                     if("audio/mp4a-latm".equals(f.getString(MediaFormat.KEY_MIME))){
@@ -264,13 +282,13 @@ public class Main extends Activity {
                 AudioGuard.skipPreroll(audio);
             }
             String prefix="Recap_"+System.currentTimeMillis();
-            ContentResolver resolver=getContentResolver();
+            ContentResolver resolver=ctx.getContentResolver();
             ByteBuffer buffer=ByteBuffer.allocateDirect(8*1024*1024);
-            while(video.getSampleTime()>=0&&video.getSampleTime()<endLimit&&!cancel){
+            while(video.getSampleTime()>=0&&video.getSampleTime()<endLimit&&!stop.getAsBoolean()){
                 long start=video.getSampleTime();
                 long base=af!=null&&audio.getSampleTime()>=0?Math.min(start,audio.getSampleTime()+offset):start;
                 String part=String.format(Locale.US,"Part %03d",count+1);
-                runOnUiThread(()->status.setText(part+"  •  သိမ်းနေပါတယ်…"));
+                progress.accept(part+"  •  သိမ်းနေပါတယ်…");
                 ContentValues values=new ContentValues();
                 values.put(MediaStore.Video.Media.DISPLAY_NAME,prefix+"_"+part+".mp4");
                 values.put(MediaStore.Video.Media.MIME_TYPE,"video/mp4");
@@ -288,38 +306,28 @@ public class Main extends Activity {
                             if(!silent&&a<0)throw new AudioMissing();
                             long audioStart=a<0?-1:audio.getSampleTime();
                             mux.start();
-                            while(!cancel&&video.getSampleTime()>=0){
+                            while(!stop.getAsBoolean()&&video.getSampleTime()>=0){
                                 long t=video.getSampleTime();
                                 if(t>=endLimit)break;
                                 if(t-start>=chunkUs&&(video.getSampleFlags()&MediaExtractor.SAMPLE_FLAG_SYNC)!=0)break;
-                                while(!cancel&&a>=0&&audio.getSampleTime()>=0&&audio.getSampleTime()+offset<t)
+                                while(!stop.getAsBoolean()&&a>=0&&audio.getSampleTime()>=0&&audio.getSampleTime()+offset<t)
                                     copy(audio,mux,a,base-offset,buffer);
                                 copy(video,mux,v,base,buffer);
                             }
                             long end=video.getSampleTime()<0?endLimit:Math.min(video.getSampleTime(),endLimit);
-                            while(!cancel&&a>=0&&audio.getSampleTime()>=0&&audio.getSampleTime()+offset<end)
+                            while(!stop.getAsBoolean()&&a>=0&&audio.getSampleTime()>=0&&audio.getSampleTime()+offset<end)
                                 copy(audio,mux,a,base-offset,buffer);
-                            if(cancel)break;
+                            if(stop.getAsBoolean())break;
                             if(a>=0&&audio.getSampleTime()==audioStart)throw new AudioMissing();
                             mux.stop();
                         }finally{mux.release();}
                     }
                     values.clear(); values.put(MediaStore.Video.Media.IS_PENDING,0);
                     if(resolver.update(file,values,null,null)!=1)throw new java.io.IOException();
-                    done=true; lastOutput=file; count++;
+                    done=true; count++;saved.accept(file);
                 }finally{if(!done)resolver.delete(file,null,null);}
             }
-            message=cancel?"ရပ်လိုက်ပါပြီ":"ပြီးပါပြီ";
-        }catch(AudioMissing e){
-            message="ဒီအပိုင်းမှာ အသံဖတ်မရလို့ မသိမ်းပါ။ မူရင်း AAC အသံနဲ့ ဖြတ်ချိန်ကို စစ်ပါ။";
-        }catch(Exception e){
-            android.util.Log.e("Recap","Export failed",e);
-            message="မသိမ်းနိုင်ပါ။ MP4 (H.264/H.265 + AAC) နဲ့ နေရာလွတ် စစ်ပါ။";
-        }finally{
-            video.release(); audio.release();
-            String result=message+"\n"+count+" ပိုင်း သိမ်းပြီး  •  Movies / Recap Myanmar";
-            runOnUiThread(()->{toggle(false);status.setText(result);});
-        }
+        }finally{ video.release(); audio.release(); }
     }
     static void copy(MediaExtractor in,MediaMuxer out,int track,long base,ByteBuffer buf){
         if(in.getSampleSize()>buf.capacity()||(in.getSampleFlags()&MediaExtractor.SAMPLE_FLAG_ENCRYPTED)!=0)

@@ -1,0 +1,6 @@
+# Private file. Paste your key after = and never upload the edited file.
+GEMINI_API_KEY=
+
+# Optional PC-style key list. Numbered keys take priority over GEMINI_API_KEY.
+# GEMINI_IMAGE_PROJECT_1_KEY=
+# GEMINI_IMAGE_PROJECT_2_KEY=

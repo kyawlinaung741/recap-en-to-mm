@@ -1,6 +1,6 @@
-# Recap Myanmar Android 0.6.1
+# Recap Myanmar Android 0.7
 
-[v0.6.1 APK နဲ့ မြန်မာအသံသွင်းနည်း](../downloads/v0.6.1/README.md) • PC Bridge v0.6 နဲ့ တွဲသုံးပါ။
+[v0.7 APK နဲ့ မြန်မာအသံသွင်းနည်း](../downloads/v0.7/README.md) • PC Bridge v0.6 နဲ့ တွဲသုံးပါ။
 Android 10+ test build. Update both the APK and PC Bridge. The desktop app still launches via RUN.bat.
 
 ## Standalone • ဖုန်းတစ်လုံးတည်း
@@ -8,7 +8,7 @@ Android 10+ test build. Update both the APK and PC Bridge. The desktop app still
 Android 10+ ARM64 စမ်းသပ်ဗားရှင်းပါ။ Realme GT Neo 3 (8/128 GB) မှာ H.264/AAC MP4 အတိုတစ်ခုရွေးပြီး **Standalone → Tiny → 720p** နဲ့ အရင်စမ်းပါ။ ဖိုင်အများကြီးရွေးရင် အစဉ်လိုက်လုပ်ပါတယ်။
 
 - **Whisper → SRT** မူရင်းဘာသာ စာတန်းထုတ်ပါတယ်။ ပထမဆုံးသုံးချိန် Tiny (32 MB ခန့်) သို့မဟုတ် Base (60 MB ခန့်) ကို Hugging Face က ဒေါင်းပြီး နောက်တစ်ခါ offline သုံးနိုင်ပါတယ်။
-- **Myanmar SRT** က စာသားကို Google Gemini ဆီပို့ပြီး ဘာသာပြန်ပါတယ်။ **Myanmar Dub + MP4** မှာ Gemini TTS နဲ့ အသံထုတ်ပြီး ရုပ်သံအချိန်ညှိပါတယ်။ ကိုယ်ပိုင် Gemini API key လိုပါတယ်။ တစ်ကြောင်းစီ အသံထုတ်လို့ quota ကုန်နိုင်ပြီး ငွေကျနိုင်ပါတယ်။ Model နဲ့ မြန်မာအသံရရှိမှုကို အရင်စမ်းပါ။
+- **Myanmar SRT** က စာသားကို Google Gemini ဆီပို့ပြီး ဘာသာပြန်ပါတယ်။ **Myanmar Dub + MP4** မှာ Edge TTS သို့မဟုတ် Gemini TTS နဲ့ အသံထုတ်ပြီး ရုပ်သံအချိန်ညှိပါတယ်။ ကိုယ်ပိုင် Gemini API key လိုပါတယ်။ တစ်ကြောင်းစီ အသံထုတ်လို့ quota ကုန်နိုင်ပြီး ငွေကျနိုင်ပါတယ်။ Model နဲ့ မြန်မာအသံရရှိမှုကို အရင်စမ်းပါ။
 - **Render + original audio** ကို အင်တာနက်မလိုဘဲ မူရင်း AAC အသံနဲ့သုံးနိုင်ပါတယ်။ ဗီဒီယိုထုတ်တဲ့အခါ Overlay Editor ထဲမှာ စာသား၊ Logo နဲ့ အခြားအရာတွေ နေရာရွှေ့နိုင်ပါတယ်။
 - ရလဒ်ကို **Download/Recap Myanmar** မှာကြည့်ပါ။ ဖုန်းပူရင် ခဏနားပါမယ်။ Android က ရပ်လိုက်ရင် မူရင်းဖိုင်နဲ့ ဆက်တင်တူတူ ပြန်ရွေးပါ။ သိမ်းထားတဲ့ စာနဲ့ အသံအပိုင်းတွေ ပြန်သုံးနိုင်ပါတယ်။ Render ကို အစက ပြန်လုပ်ပါတယ်။ ဖုန်းထဲ နေရာလွတ်ချန်ထားပါ။
 
@@ -22,7 +22,7 @@ PC ပေါ်က မူရင်းဗီဒီယိုကို desktop plan
 
 ## v0.6 • AUTO တစ်ကြိမ်ချိတ်နည်း
 
-1. ဖုန်းမှာ v0.6.1 APK ထည့်ပြီး PC မှာ v0.6 ZIP ကို သီးသန့်ဖြည်ပါ။ ပထမဆုံးဆို Python 3.12၊ INSTALL_REQUIREMENTS.bat နဲ့ FFmpeg တပ်ဆင်ပါ။ Dub အတွက် .env ကို ပြင်ပါ။ အရင် Bridge တွေကို ပိတ်ထားပါ။
+1. ဖုန်းမှာ v0.7 APK ထည့်ပြီး PC မှာ v0.6 ZIP ကို သီးသန့်ဖြည်ပါ။ ပထမဆုံးဆို Python 3.12၊ INSTALL_REQUIREMENTS.bat နဲ့ FFmpeg တပ်ဆင်ပါ။ Dub အတွက် .env ကို ပြင်ပါ။ အရင် Bridge တွေကို ပိတ်ထားပါ။
 2. PC မှာ **START-AUTO.bat** တစ်ခုပဲ ဖွင့်ပါ။ Internet အတွက် cloudflared ထည့်မလား မေးရင် Y နှိပ်ပါ။ Enable Internet fallback မှာ Y နဲ့ Enter နှိပ်ပါ။ LAN ပဲသုံးချင်ရင် Enter ပဲနှိပ်ပါ။ Firewall က မေးရင် Private network မှာ TCP 8765 ကို ကိုယ့်ဖုန်းကနေ ခွင့်ပြုပါ။
 3. LAN + Internet ready ပေါ်လာရင် QR ကို ဖုန်းကင်မရာနဲ့ ဖတ်ပါ။ **AUTO** နဲ့စတဲ့ စာကြောင်းတစ်ခုလုံးကို ကူးပါ။ APK → PC Boost မှာ ကုဒ်ထည့်ပြီး Refresh နှိပ်ပါ။ VPN မလိုပါ။ “LAN only” ဆိုရင် Internet မရသေးပါ။ နောက်ကျပြီး လိပ်စာအသစ် ရလာရင် Wi-Fi တူနေတုန်း Refresh ထပ်နှိပ်ပါ။
 4. AUTO • LAN သို့မဟုတ် AUTO • Internet ပေါ်လာရင် နောက်တစ်ခါ အက်ပ်ဖွင့်တာနဲ့ သိမ်းထားတဲ့ကုဒ်ကို သုံးပြီး ချိတ်ပါမယ်။ LAN ကို အရင်စမ်းပါတယ်။ Wi-Fi တူနေလည်း PC မရောက်နိုင်ရင် Internet ကနေ သွားနိုင်ပါတယ်။ Mobile Data ကုန်နိုင်ပါတယ်။ အလုပ်လုပ်နေချိန် ဖုန်းမှာ အက်ပ်ကိုဖွင့်ထားပြီး PC မှာ Bridge ဖွင့်ထားပါ။ PC ကို sleep မဝင်အောင်ထားပါ။
@@ -104,6 +104,8 @@ Gemini quotas and charges can apply. No free GPU service, shared backend or publ
 Delete jobs manually when no longer needed. Manual modes use separate pairing codes. AUTO shares the queue and transfers across LAN and Internet; avoid changing launcher during a job. In-progress uploads are not resumable. The PC must remain running. Only allow trusted devices. No separate user accounts.
 
 ### Build and verification
+
+For the Android Python runtime use Linux x86_64, Python 3.12 with pip and run `bash mobile/edge/build.sh` with ANDROID_NDK_HOME set. This downloads the official ARM64 CPython 3.14.2 archive and packages pure Python sources including [edge-tts](https://github.com/rany2/edge-tts) 7.4.2 (LGPL v3, MIT for srt.py). Source and license files are in assets/edge.zip. To replace a library, set EDGE_DEPS to your own installed source tree and rebuild the runtime and APK. Run `javac -d /tmp/settings mobile/Models.java mobile/tests/ModelsTest.java && java -ea -cp /tmp/settings mm.recap.studio.ModelsTest` for config checks.
 
 On Linux set ANDROID_NDK_HOME to NDK r27d and install CMake, Ninja, curl and zip. Run `bash mobile/native/build-native.sh` to rebuild the arm64 library after native edits. Use JDK 17+, SDK platform 35 and build-tools 35.0.0. Set ANDROID_HOME and run
 `bash mobile/build.sh`. It creates a debug-signed APK. Keep signing keys private.

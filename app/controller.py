@@ -297,6 +297,13 @@ class App(tk.Tk):
                                          can_start=lambda: not ((self.worker and self.worker.is_alive()) or
                                                                (self.splitter_tab.worker and self.splitter_tab.worker.is_alive())))
         self.tools_tabs.add(self.song_tab, text="Song Translator")
+        # Match Song Translator's blue selected tab without altering other tools' layouts.
+        def song_tab_style(_event=None):
+            selected = self.tools_tabs.select() == str(self.song_tab)
+            ttk.Style(self).map("Tools.TNotebook.Tab",
+                               background=[("selected", "#4185ee" if selected else "#252b36")],
+                               foreground=[("selected", "#ffffff" if selected else FG)])
+        self.tools_tabs.bind("<<NotebookTabChanged>>", song_tab_style, add="+")
         if self.cfg.get("last_tool_tab") == "splitter":
             self.tools_tabs.select(self.splitter_tab)
         elif self.cfg.get("last_tool_tab") == "song":

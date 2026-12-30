@@ -53,6 +53,16 @@ class SongTests(unittest.TestCase):
         self.assertEqual(checkpoint.call_count, 2)
         self.assertEqual(data[1]["translation"], "မျှော်လင့်ချက်")
 
+    def test_context_metadata_optional_and_preserves_translation(self):
+        data = rows()
+        client = Mock()
+        client.ask.side_effect = [{"context": "A new beginning", "mood": "Reflective", "theme": "Hope"},
+                                  {"lines": [{"id": 1, "translation": "စာ"}, {"id": 2, "translation": "မျှော်လင့်ချက်"}]}]
+        details = Mock()
+        self.assertEqual(song.translate_rows(data, client, "Natural", Mock(), Mock(), details), "A new beginning")
+        details.assert_called_once_with({"mood": "Reflective", "theme": "Hope"})
+        self.assertEqual(data[1]["translation"], "မျှော်လင့်ချက်")
+
     def test_ollama_requires_local_installed_model(self):
         session = Mock()
         session.get.return_value.json.return_value = {"models": [{"name": "qwen:8b"}, {"name": "foo:cloud"}]}

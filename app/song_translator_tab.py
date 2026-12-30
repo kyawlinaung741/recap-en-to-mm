@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from song_translator_worker import EVENT, MODES, export_srt, export_text, srt_time, write_json
 
-BG, PANEL, FIELD, FG, MUTED, ACCENT = "#0d0f14", "#151922", "#0a0c10", "#e7eaf0", "#9da7b6", "#5b8cff"
+BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER = "#0d1118", "#141b25", "#0b111a", "#e7eaf0", "#a6b1c0", "#4185ee", "#303d4d"
 LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese": "ja",
              "Korean": "ko", "Thai": "th", "Hindi": "hi", "Spanish": "es", "French": "fr",
              "Vietnamese": "vi", "Myanmar": "my", "Indonesian": "id", "Russian": "ru"}
@@ -25,11 +25,20 @@ LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese"
 
 class SongTranslatorTab(ttk.Frame):
     def __init__(self, master, *, cfg, save, tool, jobs_dir, env_path, can_start):
-        super().__init__(master, padding=12)
+        super().__init__(master, padding=8)
         self.cfg, self.save, self.tool, self.jobs_dir = cfg, save, tool, jobs_dir
         self.env_path, self.can_start = env_path, can_start
         saved = cfg.get("song_translator") or {}
         self.source = tk.StringVar()
+        self.target = tk.StringVar(value="Myanmar")
+        self.asr_name = tk.StringVar(value="Faster Whisper")
+        self.output_folder = tk.StringVar(value=saved.get("output_folder") or str(jobs_dir.parent / "output"))
+        self.mood = tk.StringVar(value="Not analyzed")
+        self.theme = tk.StringVar(value="Not analyzed")
+        self.review_only = tk.BooleanVar(value=False)
+        self.run_state = "idle"
+        self.log_lines = []
+        self.log_window = self.log_view = self.editor = None
         self.language = tk.StringVar(value=saved.get("language", "Auto-detect"))
         self.whisper = tk.StringVar(value=saved.get("whisper", "medium"))
         self.device = tk.StringVar(value=saved.get("device", "Auto GPU / CPU"))
@@ -53,144 +62,261 @@ class SongTranslatorTab(ttk.Frame):
         self.selected_id = None
         self.closed = False
         self._build()
-        self.after(100, self._pump)
+        self._pump_job = self.after(100, self._pump)
 
     @property
     def busy(self):
         return self.proc is not None
 
     def _build(self):
-        self.columnconfigure(1, weight=1)
-        self.rowconfigure(0, weight=1)
-        left_wrap = ttk.Frame(self)
-        left_wrap.grid(row=0, column=0, sticky="nsw", padx=(0, 8))
-        settings_canvas = tk.Canvas(left_wrap, bg=BG, width=274, highlightthickness=0)
-        settings_canvas.pack(side="left", fill="both", expand=True)
-        settings_scroll = ttk.Scrollbar(left_wrap, orient="vertical", command=settings_canvas.yview)
-        settings_scroll.pack(side="right", fill="y")
-        settings_canvas.configure(yscrollcommand=settings_scroll.set)
-        left = ttk.Frame(settings_canvas, padding=8)
-        window = settings_canvas.create_window((0, 0), window=left, anchor="nw")
-        left.bind("<Configure>", lambda _: settings_canvas.configure(scrollregion=settings_canvas.bbox("all")))
-        settings_canvas.bind("<Configure>", lambda e: settings_canvas.itemconfigure(window, width=e.width))
-        center = ttk.Frame(self)
-        center.grid(row=0, column=1, sticky="nsew")
-        center.columnconfigure(0, weight=1)
-        center.rowconfigure(2, weight=1)
-        right = ttk.Frame(self, padding=8)
-        right.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
-        right.rowconfigure(1, weight=1)
-        right.rowconfigure(3, weight=1)
+        """Source bar, three workspace panels and a fixed progress/export footer."""
+        style = ttk.Style(self)
+        style.configure("Song.TLabel", background=PANEL, foreground=FG, font=("Segoe UI", 11))
+        style.configure("Song.Muted.TLabel", background=PANEL, foreground=MUTED, font=("Segoe UI", 9))
+        style.configure("Song.Title.TLabel", background=PANEL, foreground=FG, font=("Segoe UI Semibold", 15))
+        style.configure("Song.TEntry", fieldbackground=FIELD, foreground=FG, padding=5, bordercolor=BORDER,
+                        lightcolor=BORDER, darkcolor=BORDER, insertcolor=FG)
+        style.map("Song.TEntry", fieldbackground=[("readonly", FIELD), ("disabled", PANEL)],
+                  foreground=[("readonly", FG), ("disabled", MUTED)],
+                  bordercolor=[("focus", ACCENT)])
+        for orientation in ("Vertical", "Horizontal"):
+            style.configure(f"Song.{orientation}.TScrollbar", background="#283849", troughcolor=FIELD,
+                            arrowcolor=MUTED, bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
+            style.map(f"Song.{orientation}.TScrollbar", background=[("active", "#40546b")])
+        style.configure("Song.TCombobox", fieldbackground=FIELD, foreground=FG, background=PANEL,
+                        arrowcolor=FG, padding=5, bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
+        style.map("Song.TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", FG)],
+                  selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", FG)])
+        style.configure("Song.TButton", background="#364354", foreground=FG, padding=(10, 7),
+                        bordercolor="#435061", lightcolor="#435061", darkcolor="#435061", font=("Segoe UI", 11))
+        style.map("Song.TButton", background=[("disabled", "#26303c"), ("active", "#46566b")],
+                  foreground=[("disabled", MUTED)])
+        style.configure("Song.Start.TButton", background=ACCENT, foreground="#ffffff",
+                        font=("Segoe UI Semibold", 12), padding=(8, 10), bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT)
+        style.map("Song.Start.TButton", background=[("disabled", "#33445f"), ("active", "#649bff")])
+        style.configure("Song.TRadiobutton", background=PANEL, foreground=FG, font=("Segoe UI", 11))
+        style.configure("Song.TCheckbutton", background=PANEL, foreground=FG, font=("Segoe UI", 11))
+        style.map("Song.TCheckbutton", background=[("active", PANEL)], indicatorcolor=[("selected", ACCENT), ("!selected", FIELD)])
+        style.map("Song.TRadiobutton", background=[("active", PANEL)], indicatorcolor=[("selected", ACCENT), ("!selected", FIELD)])
+        style.configure("Song.Treeview", background=FIELD, fieldbackground=PANEL, foreground=FG,
+                        rowheight=43, font=("Myanmar Text", 11), bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
+        style.configure("Song.Treeview.Heading", background="#222e3b", foreground=FG,
+                        font=("Segoe UI Semibold", 11), padding=(7, 8), relief="flat", bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
+        style.map("Song.Treeview", background=[("selected", "#25436a")], foreground=[("selected", FG)])
+
+        def panel(parent, **kwargs):
+            return tk.Frame(parent, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, **kwargs)
+
+        def label(parent, text, **kwargs):
+            return ttk.Label(parent, text=text, style="Song.TLabel", **kwargs)
+
+        def button(parent, text, command, **kwargs):
+            return ttk.Button(parent, text=text, command=command, style="Song.TButton", **kwargs)
 
         self.settings = []
-        def label(text):
-            ttk.Label(left, text=text).pack(anchor="w", pady=(10, 2))
-        def combo(text, var, choices):
-            label(text)
-            widget = ttk.Combobox(left, textvariable=var, values=choices, state="readonly", width=25)
-            widget.pack(fill="x")
-            self.settings.append((widget, "readonly"))
+        def track(widget, state="normal"):
+            self.settings.append((widget, state))
             return widget
-        ttk.Label(left, text="Song Translator", font=("Segoe UI Semibold", 15)).pack(anchor="w")
-        label("Input audio / video")
-        entry = ttk.Entry(left, textvariable=self.source, width=29)
-        entry.pack(fill="x")
-        self.settings.append((entry, "normal"))
-        browse = ttk.Button(left, text="Browse…", command=self._browse)
-        browse.pack(fill="x", pady=4)
-        self.settings.append((browse, "normal"))
-        combo("Source language", self.language, list(LANGUAGES))
-        label("Target language: Myanmar")
-        check = ttk.Checkbutton(left, text="Separate vocals (optional CPU)", variable=self.separate)
-        check.pack(anchor="w", pady=6)
-        self.settings.append((check, "normal"))
-        combo("Faster Whisper model", self.whisper, ("small", "medium", "large-v3", "turbo"))
-        combo("Processing device", self.device, ("Auto GPU / CPU", "CPU"))
-        engine = combo("Translation engine", self.engine, ("Ollama", "Gemini"))
-        engine.bind("<<ComboboxSelected>>", lambda _: self._engine_changed())
-        label("Model name (Ollama: exact ollama list name)")
-        self.model_entry = ttk.Combobox(left, textvariable=self.ollama_model, width=29)
-        self.model_entry.pack(fill="x")
-        self.settings.append((self.model_entry, "normal"))
-        self.refresh_models = ttk.Button(left, text="Refresh installed Ollama models", command=self._refresh_models)
-        self.refresh_models.pack(fill="x", pady=3)
-        self.settings.append((self.refresh_models, "normal"))
-        self._engine_changed()
-        combo("Translation mode", self.mode, MODES)
-        buttons = ttk.Frame(left)
-        buttons.pack(fill="x", pady=14)
-        self.start_btn = ttk.Button(buttons, text="Start translation", style="Accent.TButton", command=self._start)
-        self.start_btn.pack(side="left", fill="x", expand=True)
-        self.stop_btn = ttk.Button(buttons, text="Stop", command=self._stop, state="disabled")
-        self.stop_btn.pack(side="left", padx=(5, 0))
-        ttk.Label(left, text="Local files only. Whisper estimates lyrics;\nreview before exporting.", wraplength=250).pack(anchor="w")
 
-        self.canvas = tk.Canvas(center, height=112, bg=FIELD, highlightthickness=0)
-        self.canvas.grid(row=0, column=0, sticky="ew")
-        self.canvas.bind("<Configure>", lambda _: self._draw_wave())
-        self.canvas.bind("<Button-1>", self._seek)
-        player = ttk.Frame(center)
-        player.grid(row=1, column=0, sticky="ew", pady=5)
-        ttk.Button(player, text="Play / resume", command=self._play).pack(side="left")
-        ttk.Button(player, text="Stop audio", command=self._stop_audio).pack(side="left", padx=5)
-        ttk.Button(player, text="Play selected line", command=self._play_line).pack(side="left")
-        self.clock = ttk.Label(player, text="00:00 / 00:00")
-        self.clock.pack(side="right")
-        table_box = ttk.Frame(center)
-        table_box.grid(row=2, column=0, sticky="nsew")
+        def combo(parent, var, choices, width=10):
+            return track(ttk.Combobox(parent, textvariable=var, values=choices, state="readonly",
+                                      style="Song.TCombobox", width=width), "readonly")
+
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+        top = panel(self, padx=12, pady=10)
+        top.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        # Source file spans the top row, then language and output settings share the second row.
+        for col, weight in ((1, 2), (3, 1), (5, 3)):
+            top.columnconfigure(col, weight=weight)
+        label(top, "Source file:").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        track(ttk.Entry(top, textvariable=self.source, style="Song.TEntry")).grid(
+            row=0, column=1, columnspan=5, sticky="ew", padx=(0, 8))
+        track(button(top, "Browse…", self._browse)).grid(row=0, column=6, sticky="ew")
+        label(top, "Source language:").grid(row=1, column=0, sticky="w", pady=(10, 0), padx=(0, 8))
+        combo(top, self.language, list(LANGUAGES), 13).grid(row=1, column=1, sticky="ew", pady=(10, 0), padx=(0, 12))
+        label(top, "Target language:").grid(row=1, column=2, sticky="w", pady=(10, 0), padx=(0, 8))
+        ttk.Entry(top, textvariable=self.target, state="readonly", style="Song.TEntry", width=9).grid(
+            row=1, column=3, sticky="ew", pady=(10, 0), padx=(0, 12))
+        label(top, "Output folder:").grid(row=1, column=4, sticky="w", pady=(10, 0), padx=(0, 8))
+        track(ttk.Entry(top, textvariable=self.output_folder, style="Song.TEntry", width=12)).grid(
+            row=1, column=5, sticky="ew", pady=(10, 0), padx=(0, 8))
+        track(button(top, "Browse…", self._browse_output)).grid(row=1, column=6, sticky="ew", pady=(10, 0))
+
+        workspace = tk.Frame(self, bg=BG)
+        workspace.grid(row=1, column=0, sticky="nsew")
+        workspace.columnconfigure(1, weight=1)
+        workspace.rowconfigure(0, weight=1)
+        left = panel(workspace, padx=10, pady=10)
+        left.grid(row=0, column=0, sticky="ns", padx=(0, 7))
+        left.columnconfigure(0, weight=1)
+        left.rowconfigure(0, weight=1)
+        center = panel(workspace, padx=7, pady=7)
+        center.grid(row=0, column=1, sticky="nsew")
+        center.columnconfigure(0, weight=1)
+        center.rowconfigure(1, weight=1)
+        right = panel(workspace, padx=10, pady=10)
+        right.grid(row=0, column=2, sticky="ns", padx=(7, 0))
+        right.columnconfigure(0, weight=1, minsize=218)
+        right.rowconfigure(5, weight=1)
+
+        # Scroll only the settings section on short screens; Start/Stop remain visible.
+        settings_canvas = tk.Canvas(left, bg=PANEL, width=318, height=340, highlightthickness=0)
+        settings_canvas.grid(row=0, column=0, sticky="nsew")
+        settings_scroll = ttk.Scrollbar(left, orient="vertical", command=settings_canvas.yview, style="Song.Vertical.TScrollbar")
+        settings_canvas.configure(yscrollcommand=settings_scroll.set)
+        settings = tk.Frame(settings_canvas, bg=PANEL)
+        window = settings_canvas.create_window((0, 0), window=settings, anchor="nw")
+        settings.columnconfigure(1, weight=1)
+
+        def fit_settings(_=None):
+            settings_canvas.configure(scrollregion=settings_canvas.bbox("all"))
+            if settings.winfo_reqheight() > settings_canvas.winfo_height():
+                settings_scroll.grid(row=0, column=1, sticky="ns")
+            else:
+                settings_scroll.grid_remove()
+                settings_canvas.yview_moveto(0)
+        settings.bind("<Configure>", fit_settings)
+        settings_canvas.bind("<Configure>", lambda e: (settings_canvas.itemconfigure(window, width=e.width), fit_settings()))
+        settings_canvas.bind("<MouseWheel>", lambda e: settings_canvas.yview_scroll(-int(e.delta/120), "units"))
+
+        def setting(row, text, widget):
+            label(settings, text).grid(row=row, column=0, sticky="w", pady=5, padx=(0, 8))
+            widget.grid(row=row, column=1, sticky="ew", pady=5)
+
+        self.separation_choice = tk.StringVar(value="Demucs (optional)" if self.separate.get() else "Off")
+        separation = combo(settings, self.separation_choice, ("Off", "Demucs (optional)"), 16)
+        separation.bind("<<ComboboxSelected>>", lambda _: (self.separate.set(self.separation_choice.get() != "Off"), self._draw_stages()))
+        setting(0, "Vocal separation:", separation)
+        setting(1, "ASR:", ttk.Entry(settings, textvariable=self.asr_name, style="Song.TEntry", width=13, state="readonly"))
+        setting(2, "Model:", combo(settings, self.whisper, ("small", "medium", "large-v3", "turbo"), 13))
+        setting(3, "Device:", combo(settings, self.device, ("Auto GPU / CPU", "CPU"), 13))
+        engines = tk.Frame(settings, bg=PANEL)
+        for value in ("Ollama", "Gemini"):
+            track(ttk.Radiobutton(engines, text=value, variable=self.engine, value=value,
+                                  style="Song.TRadiobutton", command=self._engine_changed)).pack(side="left", padx=(0, 5))
+        setting(4, "Translation:", engines)
+        self.model_entry = track(ttk.Combobox(settings, textvariable=self.ollama_model, style="Song.TCombobox", width=13))
+        setting(5, "Model:", self.model_entry)
+        self.refresh_models = track(button(settings, "Refresh Ollama models", self._refresh_models))
+        self.refresh_models.grid(row=6, column=1, sticky="ew", pady=(0, 5))
+        setting(7, "Style:", combo(settings, self.mode, MODES, 13))
+        label(settings, "✓  Preserve meaning & imagery", foreground="#9cc1ff").grid(
+            row=8, column=0, columnspan=2, sticky="w", pady=(8, 5))
+        self._engine_changed()
+
+        self.start_btn = ttk.Button(left, text="START TRANSLATION", style="Song.Start.TButton", command=self._start)
+        self.start_btn.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(10, 7))
+        self.stop_btn = button(left, "STOP", self._stop, state="disabled")
+        self.stop_btn.grid(row=2, column=0, columnspan=2, sticky="ew")
+
+        player = tk.Frame(center, bg=FIELD, highlightbackground=BORDER, highlightthickness=1, padx=8, pady=7)
+        player.grid(row=0, column=0, sticky="ew", pady=(0, 7))
+        player.columnconfigure(3, weight=1)
+        # Draw simple transport icons as Tk images (no font-specific playback glyph).
+        self.play_icon = tk.PhotoImage(master=self, width=22, height=22)
+        self.pause_icon = tk.PhotoImage(master=self, width=22, height=22)
+        for y in range(3, 19):
+            width = 1 + min(y - 3, 18 - y) * 2
+            self.play_icon.put("#e7eaf0", to=(5, y, 5 + width, y + 1))
+        for x in (5, 13):
+            self.pause_icon.put("#e7eaf0", to=(x, 3, x + 4, 19))
+        self.play_button = ttk.Button(player, image=self.play_icon, command=self._toggle_play,
+                                      style="Song.TButton", state="disabled", takefocus=True)
+        self.play_button.grid(row=0, column=0, rowspan=2, sticky="ns", padx=(0, 9))
+        self.clock = tk.Label(player, text="00:00 / 00:00", bg=FIELD, fg=FG, font=("Segoe UI", 11))
+        self.clock.grid(row=0, column=1, sticky="w", padx=(0, 8))
+        self.play_line_button = button(player, "Play line", self._play_line, state="disabled")
+        self.play_line_button.grid(row=1, column=1, sticky="w", padx=(0, 8))
+        self.canvas = tk.Canvas(player, height=52, width=1, bg=FIELD, highlightthickness=0, cursor="hand2")
+        self.canvas.grid(row=0, column=3, sticky="ew")
+        self.seekbar = tk.Canvas(player, height=18, width=1, bg=FIELD, highlightthickness=0, cursor="hand2")
+        self.seekbar.grid(row=1, column=3, sticky="ew")
+        for canvas in (self.canvas, self.seekbar):
+            canvas.bind("<Configure>", lambda _: self._draw_wave())
+            canvas.bind("<Button-1>", self._seek)
+
+        table_box = tk.Frame(center, bg=PANEL)
+        table_box.grid(row=1, column=0, sticky="nsew")
         table_box.rowconfigure(0, weight=1)
         table_box.columnconfigure(0, weight=1)
-        style = ttk.Style(self)
-        style.configure("Song.Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG,
-                        rowheight=36, font=("Myanmar Text", 10))
-        style.configure("Song.Treeview.Heading", background=FIELD, foreground=FG)
-        self.table = ttk.Treeview(table_box, columns=("time", "original", "translation", "flags"),
+        self.table = ttk.Treeview(table_box, columns=("number", "time", "original", "translation"),
                                   show="headings", selectmode="browse", style="Song.Treeview")
-        self.table.tag_configure("flag", foreground="#ffb86b")
-        for key, text, width in (("time", "Time", 150), ("original", "Original lyrics", 250),
-                                 ("translation", "Myanmar translation", 300), ("flags", "Review", 140)):
-            self.table.heading(key, text=text)
-            self.table.column(key, width=width, minwidth=70, stretch=key in ("original", "translation"))
+        self.table.tag_configure("flag", foreground="#ffc586", background="#20212a")
+        self.table.tag_configure("alternate", background="#111923")
+        for key, text, width, minwidth in (("number", "#", 40, 32), ("time", "Time", 124, 96),
+                                          ("original", "Original lyrics", 205, 125),
+                                          ("translation", "Myanmar translation", 235, 135)):
+            self.table.heading(key, text=text, anchor="center" if key == "number" else "w")
+            self.table.column(key, width=width, minwidth=minwidth,
+                              anchor="center" if key == "number" else "w",
+                              stretch=key in ("original", "translation"))
         self.table.grid(row=0, column=0, sticky="nsew")
-        scroll = ttk.Scrollbar(table_box, orient="vertical", command=self.table.yview)
+        scroll = ttk.Scrollbar(table_box, orient="vertical", command=self.table.yview, style="Song.Vertical.TScrollbar")
         scroll.grid(row=0, column=1, sticky="ns")
-        self.table.configure(yscrollcommand=scroll.set)
+        horizontal = ttk.Scrollbar(table_box, orient="horizontal", command=self.table.xview, style="Song.Horizontal.TScrollbar")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        self.table.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
         self.table.bind("<<TreeviewSelect>>", self._select)
-        ttk.Label(center, text="Edit selected line (timestamps preserved)").grid(row=3, column=0, sticky="w", pady=(7, 2))
-        editors = ttk.Frame(center)
-        editors.grid(row=4, column=0, sticky="ew")
-        editors.columnconfigure(0, weight=1)
-        editors.columnconfigure(1, weight=1)
-        self.original_edit = tk.Text(editors, height=4, width=25, wrap="word", bg=FIELD, fg=FG,
-                                     insertbackground=FG, font=("Myanmar Text", 11))
-        self.translation_edit = tk.Text(editors, height=4, width=25, wrap="word", bg=FIELD, fg=FG,
-                                        insertbackground=FG, font=("Myanmar Text", 11))
-        self.original_edit.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        self.translation_edit.grid(row=0, column=1, sticky="ew")
-        self.edit_btn = ttk.Button(center, text="Apply line edit / mark reviewed", command=self._apply, state="disabled")
-        self.edit_btn.grid(row=5, column=0, sticky="e", pady=4)
+        self.table.bind("<Double-1>", self._edit_at_pointer)
+        self.table.bind("<Return>", lambda _: self._edit_selected())
+        table_tools = tk.Frame(center, bg=PANEL)
+        table_tools.grid(row=2, column=0, sticky="ew", pady=(5, 0))
+        self.line_hint = ttk.Label(table_tools, text="Double-click a lyric to edit", style="Song.Muted.TLabel")
+        self.line_hint.pack(side="left", fill="x", expand=True)
+        self.edit_btn = button(table_tools, "Edit selected line", self._edit_selected, state="disabled")
+        self.edit_btn.pack(side="right")
 
-        ttk.Label(right, text="Song context", font=("Segoe UI Semibold", 12)).grid(row=0, column=0, sticky="w")
-        self.context_view = tk.Text(right, width=28, height=8, bg=FIELD, fg=FG, wrap="word", font=("Myanmar Text", 10))
-        self.context_view.grid(row=1, column=0, sticky="nsew", pady=(5, 12))
+        ttk.Label(right, text="Song context", style="Song.Title.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 7))
+        tk.Frame(right, bg=BORDER, height=1).grid(row=1, column=0, sticky="ew", pady=(0, 9))
+        label(right, "Mood:").grid(row=2, column=0, sticky="w")
+        ttk.Entry(right, textvariable=self.mood, state="readonly", style="Song.TEntry", width=19).grid(
+            row=3, column=0, sticky="ew", pady=(3, 9))
+        theme_group = tk.Frame(right, bg=PANEL)
+        theme_group.grid(row=4, column=0, sticky="ew")
+        label(theme_group, "Theme:").pack(anchor="w")
+        ttk.Entry(theme_group, textvariable=self.theme, state="readonly", style="Song.TEntry", width=19).pack(
+            fill="x", pady=(3, 7))
+        self.context_view = tk.Text(right, width=23, height=4, bg=FIELD, fg=FG, wrap="word",
+                                    font=("Myanmar Text", 11), relief="flat", padx=6, pady=6, highlightthickness=1, highlightbackground=BORDER)
+        self.context_view.grid(row=5, column=0, sticky="nsew", pady=(0, 7))
         self.context_view.configure(state="disabled")
-        ttk.Label(right, text="Review / run log").grid(row=2, column=0, sticky="w")
-        self.log_view = tk.Text(right, width=28, height=10, bg=FIELD, fg=MUTED, wrap="word")
-        self.log_view.grid(row=3, column=0, sticky="nsew", pady=5)
-        self.log_view.configure(state="disabled")
-        self.review = ttk.Label(right, text="No transcript")
-        self.review.grid(row=4, column=0, sticky="w")
+        ttk.Checkbutton(right, text="Review uncertain lines", variable=self.review_only,
+                        command=self._refresh_table, style="Song.TCheckbutton").grid(row=6, column=0, sticky="w")
+        self.review = ttk.Label(right, text="No transcript", style="Song.Muted.TLabel")
+        self.review.grid(row=7, column=0, sticky="w", pady=(4, 6))
+        button(right, "View run log", self._show_log).grid(row=8, column=0, sticky="ew")
 
-        bottom = ttk.Frame(self)
-        bottom.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(10, 0))
-        bottom.columnconfigure(0, weight=1)
-        ttk.Label(bottom, text="Prepare → Transcribe → Analyze → Translate → Review").grid(row=0, column=0, sticky="w")
-        ttk.Label(bottom, textvariable=self.status).grid(row=1, column=0, sticky="w")
-        ttk.Progressbar(bottom, variable=self.percent, maximum=100).grid(row=2, column=0, sticky="ew", padx=(0, 8))
-        self.export_txt = ttk.Button(bottom, text="Export TXT", command=lambda: self._export("txt"), state="disabled")
-        self.export_srt = ttk.Button(bottom, text="Export SRT", command=lambda: self._export("srt"), state="disabled")
-        self.export_txt.grid(row=1, column=1, rowspan=2, padx=4)
-        self.export_srt.grid(row=1, column=2, rowspan=2, padx=4)
+        footer = panel(self, padx=10, pady=8)
+        footer.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        footer.columnconfigure(0, weight=1)
+        self.stages = tk.Canvas(footer, width=1, height=38, bg=PANEL, highlightthickness=0)
+        self.stages.grid(row=0, column=0, columnspan=4, sticky="ew")
+        self.stages.bind("<Configure>", lambda _: self._draw_stages())
+        self.status_label = ttk.Label(footer, textvariable=self.status, style="Song.Muted.TLabel")
+        self.status_label.grid(row=1, column=0, sticky="ew", padx=(0, 8))
+        self.export_txt = button(footer, "Export TXT", lambda: self._export("txt"), state="disabled")
+        self.export_srt = button(footer, "Export SRT", lambda: self._export("srt"), state="disabled")
+        self.export_txt.grid(row=1, column=1, padx=(4, 0), sticky="e")
+        self.export_srt.grid(row=1, column=2, padx=(6, 0), sticky="e")
+        self._wide_footer = None
+        def place_footer(event):
+            wide = event.width >= 1350
+            if wide != self._wide_footer:
+                self._wide_footer = wide
+                if wide:
+                    self.stages.grid_configure(row=0, column=0, columnspan=1, padx=(0, 12))
+                    self.status_label.grid_configure(row=0, column=1, columnspan=1, padx=(0, 8))
+                    self.export_txt.grid_configure(row=0, column=2)
+                    self.export_srt.grid_configure(row=0, column=3)
+                else:
+                    self.stages.grid_configure(row=0, column=0, columnspan=4, padx=0)
+                    self.status_label.grid_configure(row=1, column=0, columnspan=2, padx=(0, 8))
+                    self.export_txt.grid_configure(row=1, column=2)
+                    self.export_srt.grid_configure(row=1, column=3)
+            self.status_label.configure(wraplength=200 if wide else max(200, event.width-290))
+        footer.bind("<Configure>", place_footer)
+        self.percent.trace_add("write", lambda *_: self._draw_stages())
 
     def _engine_changed(self):
         gemini = self.engine.get() == "Gemini"
@@ -217,11 +343,21 @@ class SongTranslatorTab(ttk.Frame):
         if path:
             self.source.set(path)
 
+    def _browse_output(self):
+        path = filedialog.askdirectory(initialdir=self.output_folder.get() or str(self.jobs_dir.parent))
+        if path:
+            self.output_folder.set(path)
+            self.cfg.setdefault("song_translator", {})["output_folder"] = path
+            self.save()
+
     def _log(self, text):
-        self.log_view.configure(state="normal")
-        self.log_view.insert("end", str(text) + "\n")
-        self.log_view.see("end")
-        self.log_view.configure(state="disabled")
+        self.log_lines.append(str(text))
+        self.log_lines = self.log_lines[-2000:]
+        if self.log_view is not None and self.log_view.winfo_exists():
+            self.log_view.configure(state="normal")
+            self.log_view.insert("end", str(text) + "\n")
+            self.log_view.see("end")
+            self.log_view.configure(state="disabled")
 
     def _set_running(self, running):
         for widget, state in self.settings:
@@ -232,6 +368,8 @@ class SongTranslatorTab(ttk.Frame):
             w.configure(state="disabled" if running or not self.rows else "normal")
         self.edit_btn.configure(state="disabled" if running or self.selected_id is None else "normal")
         self.refresh_models.configure(state="disabled" if running or self.engine.get() == "Gemini" else "normal")
+        self.status_label.configure(foreground="#69d47c" if self.run_state == "ready" else "#ffb86b" if self.run_state == "error" else MUTED)
+        self._draw_stages()
 
     def _start(self):
         if self.busy:
@@ -248,6 +386,13 @@ class SongTranslatorTab(ttk.Frame):
             messagebox.showerror("Song Translator", "Enter the model name first.")
             return
         self._stop_audio()
+        if self.editor is not None and self.editor.winfo_exists():
+            self.editor.destroy()
+        self.run_state = "running"
+        self.mood.set("Not analyzed")
+        self.theme.set("Not analyzed")
+        self.log_lines.clear()
+        self.review_only.set(False)
         self.folder = self.jobs_dir / "songs" / uuid4().hex
         self.folder.mkdir(parents=True)
         config = {"source": str(source.resolve()), "folder": str(self.folder), "ffmpeg": self.tool("ffmpeg"),
@@ -255,7 +400,7 @@ class SongTranslatorTab(ttk.Frame):
                   "device": self.device.get(), "engine": self.engine.get(), "model": model,
                   "env_path": self.env_path(), "mode": self.mode.get(), "separate": self.separate.get()}
         self.cfg["song_translator"] = {**{k: getattr(self, k).get() for k in
-            ("language", "whisper", "device", "engine", "ollama_model", "gemini_model", "mode", "separate")}}
+            ("language", "whisper", "device", "engine", "ollama_model", "gemini_model", "mode", "separate", "output_folder")}}
         self.save()
         config_file = self.folder / "settings.json"
         write_json(config_file, config)
@@ -263,6 +408,7 @@ class SongTranslatorTab(ttk.Frame):
         self.audio, self.duration, self.selected_id = None, 0., None
         self.play_offset = 0.
         self._refresh()
+        self.play_button.configure(state="disabled")
         self._draw_wave()
         self.percent.set(0)
         self.stopping = False
@@ -276,6 +422,7 @@ class SongTranslatorTab(ttk.Frame):
                                          str(config_file)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                          text=True, encoding="utf-8", errors="replace", env=env, **options)
         except OSError as exc:
+            self.run_state = "error"
             self._set_running(False)
             self.status.set("Could not start")
             messagebox.showerror("Song Translator", str(exc))
@@ -334,17 +481,22 @@ class SongTranslatorTab(ttk.Frame):
                     self.status.set(f"{len(event['names'])} installed local Ollama models")
             elif kind == "audio":
                 self.audio, self.duration, self.peaks = Path(event["path"]), event["duration"], event["peaks"]
+                self.play_button.configure(state="normal")
+                self._select()
                 self._draw_wave()
             elif kind == "result":
                 try:
                     data = json.loads(Path(event["path"]).read_text(encoding="utf-8"))
                     self.rows, self.context = data["rows"], data["context"]
+                    self.mood.set(data.get("mood") or "Not analyzed")
+                    self.theme.set(data.get("theme") or "Not analyzed")
                     self._refresh()
                 except (OSError, ValueError, KeyError) as exc:
                     self._log(exc)
             elif kind == "done":
                 self.proc = None
                 self.thread = None
+                self.run_state = "stopped" if self.stopping else "error" if event["code"] else "ready"
                 self._set_running(False)
                 if self.stopping:
                     self.status.set("Stopped — partial results kept if available")
@@ -356,47 +508,159 @@ class SongTranslatorTab(ttk.Frame):
             if self._position() >= self.play_end:
                 self._stop_audio()
             self._draw_wave()
-        self.after(100, self._pump)
+        self._pump_job = self.after(100, self._pump)
 
     def _refresh(self):
-        self.table.delete(*self.table.get_children())
-        for r in self.rows:
-            self.table.insert("", "end", iid=str(r["id"]), values=(
-                srt_time(r["start"])[:-4] + " – " + srt_time(r["end"])[:-4], r["original"], r["translation"],
-                ", ".join(r["flags"])), tags=("flag",) if r["flags"] else ())
         self.context_view.configure(state="normal")
         self.context_view.delete("1.0", "end")
         self.context_view.insert("1.0", self.context)
         self.context_view.configure(state="disabled")
-        self.review.configure(text=f"{len(self.rows)} lines • {sum(bool(r['flags']) for r in self.rows)} flagged")
-        self.selected_id = None
-        self.edit_btn.configure(state="disabled")
-        for editor in (self.original_edit, self.translation_edit):
-            editor.delete("1.0", "end")
+        self._refresh_table()
+
+    def _refresh_table(self):
+        previous = str(self.selected_id) if self.selected_id is not None else None
+        self.table.delete(*self.table.get_children())
+        for i, row in enumerate(self.rows):
+            if self.review_only.get() and not row["flags"] and row["translation"].strip():
+                continue
+            flagged = bool(row["flags"]) or not row["translation"].strip()
+            self.table.insert("", "end", iid=str(row["id"]), values=(
+                i + 1, self._short_clock(row["start"]) + " – " + self._short_clock(row["end"]),
+                row["original"], row["translation"]),
+                tags=("flag",) if flagged else ("alternate",) if i % 2 else ())
+        self.review.configure(text=f"{len(self.rows)} lines • {sum(bool(r['flags']) or not r['translation'].strip() for r in self.rows)} uncertain")
+        if previous and self.table.exists(previous):
+            self.table.selection_set(previous)
+        else:
+            self.selected_id = None
+        self._select()
 
     def _select(self, _=None):
         selection = self.table.selection()
-        if not selection:
-            return
-        self.selected_id = int(selection[0])
-        row = next(r for r in self.rows if r["id"] == self.selected_id)
-        for widget, key in ((self.original_edit, "original"), (self.translation_edit, "translation")):
-            widget.delete("1.0", "end")
-            widget.insert("1.0", row[key])
-        self.edit_btn.configure(state="disabled" if self.busy else "normal")
+        self.selected_id = int(selection[0]) if selection else None
+        row = next((r for r in self.rows if r["id"] == self.selected_id), None)
+        self.edit_btn.configure(state="normal" if row is not None and not self.busy else "disabled")
+        self.play_line_button.configure(state="normal" if row is not None and self.audio else "disabled")
+        self.line_hint.configure(text=(" • ".join(row["flags"]) or "Double-click to edit this line") if row
+                                 else "Double-click a lyric to edit")
 
-    def _apply(self):
+    def _edit_at_pointer(self, event):
+        iid = self.table.identify_row(event.y)
+        if iid:
+            self.table.selection_set(iid)
+            self._select()
+            self._edit_selected()
+
+    def _edit_selected(self):
         if self.busy or self.selected_id is None:
             return
-        row = next(r for r in self.rows if r["id"] == self.selected_id)
-        original = self.original_edit.get("1.0", "end-1c").strip()
-        translation = self.translation_edit.get("1.0", "end-1c").strip()
-        if not original or not translation:
-            messagebox.showwarning("Review", "Both fields must contain text.")
+        if self.editor is not None and self.editor.winfo_exists():
+            self.editor.lift()
             return
-        row.update(original=original, translation=translation, flags=[])
-        write_json(self.folder / "reviewed.json", {"context": self.context, "rows": self.rows})
-        self._refresh()
+        row = next((r for r in self.rows if r["id"] == self.selected_id), None)
+        if row is None:
+            return
+        window = self.editor = tk.Toplevel(self)
+        window.title("Edit lyric line")
+        window.configure(bg=PANEL)
+        window.transient(self.winfo_toplevel())
+        window.geometry("650x390")
+        window.minsize(420, 300)
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(2, weight=1)
+        window.rowconfigure(4, weight=1)
+        ttk.Label(window, text=f"Line {row['id']}  |  {srt_time(row['start'])} – {srt_time(row['end'])}",
+                  style="Song.Title.TLabel").grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 8))
+        ttk.Label(window, text="Original lyrics", style="Song.TLabel").grid(row=1, column=0, sticky="w", padx=14)
+        original = tk.Text(window, bg=FIELD, fg=FG, insertbackground=FG, wrap="word",
+                           font=("Myanmar Text", 11), height=4, relief="flat", padx=8, pady=6)
+        original.grid(row=2, column=0, sticky="nsew", padx=14, pady=(4, 10))
+        original.insert("1.0", row["original"])
+        ttk.Label(window, text="Myanmar translation", style="Song.TLabel").grid(row=3, column=0, sticky="w", padx=14)
+        translation = tk.Text(window, bg=FIELD, fg=FG, insertbackground=FG, wrap="word",
+                              font=("Myanmar Text", 11), height=4, relief="flat", padx=8, pady=6)
+        translation.grid(row=4, column=0, sticky="nsew", padx=14, pady=(4, 10))
+        translation.insert("1.0", row["translation"])
+        actions = tk.Frame(window, bg=PANEL)
+        actions.grid(row=5, column=0, sticky="ew", padx=14, pady=(0, 12))
+        def save_edit():
+            if self.busy or row not in self.rows:
+                window.destroy()
+                return
+            a, b = original.get("1.0", "end-1c").strip(), translation.get("1.0", "end-1c").strip()
+            if not a or not b:
+                messagebox.showwarning("Review", "Both fields must contain text.", parent=window)
+                return
+            previous = row.copy()
+            row.update(original=a, translation=b, flags=[])
+            try:
+                write_json(self.folder / "reviewed.json", {"context": self.context, "mood": self.mood.get(),
+                                                         "theme": self.theme.get(), "rows": self.rows})
+            except OSError as exc:
+                row.update(previous)
+                messagebox.showerror("Review", str(exc), parent=window)
+                return
+            window.destroy()
+            self._refresh_table()
+        ttk.Button(actions, text="Cancel", style="Song.TButton", command=window.destroy).pack(side="right")
+        ttk.Button(actions, text="Apply line edit / mark reviewed", style="Song.Start.TButton",
+                   command=save_edit).pack(side="right", padx=(0, 8))
+        original.focus_set()
+        window.grab_set()
+
+    @staticmethod
+    def _short_clock(seconds):
+        seconds = max(0, int(seconds))
+        minutes, sec = divmod(seconds, 60)
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours}:{minutes:02d}:{sec:02d}" if hours else f"{minutes:02d}:{sec:02d}"
+
+    def _draw_stages(self):
+        if not hasattr(self, "stages"):
+            return
+        canvas = self.stages
+        w, h = max(1, canvas.winfo_width()), max(1, canvas.winfo_height())
+        canvas.delete("all")
+        p = self.percent.get()
+        active = 0 if p < 20 else 1 if p < 52 else 2 if p < 60 else 3 if p < 100 else 4
+        labels = ("Separate vocals" if self.separate.get() else "Prepare audio", "Transcribe", "Analyze", "Translate", "Review")
+        step = w / len(labels)
+        for i, title in enumerate(labels):
+            x = i * step + 13
+            done = self.run_state != "idle" and i < active
+            current = self.run_state in ("running", "ready") and i == active
+            color = ACCENT if done or current else "#445161"
+            canvas.create_oval(x-10, 4, x+10, 24, outline=color, width=2, fill=ACCENT if done else PANEL)
+            if done:
+                canvas.create_text(x, 14, text="✓", fill="#ffffff", font=("Segoe UI Semibold", 10))
+            canvas.create_text(x+17, 14, text=title, anchor="w", fill=FG if done or current else MUTED,
+                               font=("Segoe UI", 9 if w < 900 else 10))
+            if i < len(labels)-1 and step > 125:
+                canvas.create_text((i+1)*step-9, 14, text="→", fill=MUTED, anchor="e")
+        canvas.create_line(2, h-4, w-2, h-4, fill="#303d4d", width=3)
+        if p > 0:
+            canvas.create_line(2, h-4, max(2, (w-4)*min(p, 100)/100), h-4, fill=ACCENT, width=3)
+
+    def _toggle_play(self):
+        if self.play_started is not None:
+            self._stop_audio()
+            self._draw_wave()
+        else:
+            self._play()
+
+    def _show_log(self):
+        if self.log_window is not None and self.log_window.winfo_exists():
+            self.log_window.lift()
+            return
+        self.log_window = tk.Toplevel(self)
+        self.log_window.title("Song Translator — Run log")
+        self.log_window.geometry("650x380")
+        self.log_window.configure(bg=PANEL)
+        self.log_view = tk.Text(self.log_window, bg=FIELD, fg=FG, wrap="word", font=("Consolas", 10))
+        self.log_view.pack(fill="both", expand=True, padx=10, pady=10)
+        self.log_view.insert("1.0", "\n".join(self.log_lines))
+        self.log_view.see("end")
+        self.log_view.configure(state="disabled")
 
     def _export(self, fmt):
         if not self.rows or self.busy:
@@ -404,7 +668,14 @@ class SongTranslatorTab(ttk.Frame):
         if any(not r["translation"].strip() or r["flags"] for r in self.rows):
             if not messagebox.askyesno("Review", "Some lines are untranslated or flagged. Export anyway?"):
                 return
-        path = filedialog.asksaveasfilename(defaultextension="." + fmt, initialfile=Path(self.source.get()).stem + "_my." + fmt,
+        output = Path(self.output_folder.get().strip() or self.jobs_dir.parent / "output").expanduser()
+        try:
+            output.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            messagebox.showerror("Export failed", str(exc))
+            return
+        path = filedialog.asksaveasfilename(initialdir=str(output), defaultextension="." + fmt,
+                                            initialfile=Path(self.source.get()).stem + "_my." + fmt,
                                             filetypes=[(fmt.upper(), "*." + fmt)])
         if path:
             try:
@@ -415,6 +686,9 @@ class SongTranslatorTab(ttk.Frame):
                     return
                 target.write_text(writer(self.rows), encoding="utf-8")
                 original.write_text(writer(self.rows, "original"), encoding="utf-8")
+                self.output_folder.set(str(target.parent))
+                self.cfg.setdefault("song_translator", {})["output_folder"] = str(target.parent)
+                self.save()
                 self.status.set("Exported Myanmar and original text")
             except OSError as exc:
                 messagebox.showerror("Export failed", str(exc))
@@ -425,19 +699,35 @@ class SongTranslatorTab(ttk.Frame):
     def _draw_wave(self):
         w, h = max(1, self.canvas.winfo_width()), max(1, self.canvas.winfo_height())
         self.canvas.delete("all")
-        for i, peak in enumerate(self.peaks):
-            x = (i+.5)*w/max(1, len(self.peaks))
-            a = max(1, peak*h*.46)
-            self.canvas.create_line(x, h/2-a, x, h/2+a, fill=ACCENT, width=2)
         pos = self._position()
-        x = w*pos/max(1e-6, self.duration)
-        self.canvas.create_line(x, 0, x, h, fill="#98d9ff", width=2)
-        self.clock.configure(text=f"{srt_time(pos)[:-4]} / {srt_time(self.duration)[:-4]}")
+        ratio = min(1., max(0., pos/max(1e-6, self.duration)))
+        if self.peaks:
+            for i, peak in enumerate(self.peaks):
+                x = (i+.5)*w/max(1, len(self.peaks))
+                a = max(1, peak*h*.43)
+                self.canvas.create_line(x, h/2-a, x, h/2+a, fill=ACCENT if x <= ratio*w else "#537db6", width=2)
+        else:
+            self.canvas.create_text(w/2, h/2, text="Waveform appears after audio is prepared", fill=MUTED,
+                                    font=("Segoe UI", 9))
+        sw, sh = max(1, self.seekbar.winfo_width()), max(1, self.seekbar.winfo_height())
+        self.seekbar.delete("all")
+        self.seekbar.create_line(6, sh/2, sw-6, sh/2, fill="#445061", width=5, capstyle="round")
+        thumb = 6 + max(0, sw-12)*ratio
+        if self.duration:
+            self.seekbar.create_line(6, sh/2, thumb, sh/2, fill=ACCENT, width=5, capstyle="round")
+            self.seekbar.create_oval(thumb-5, sh/2-5, thumb+5, sh/2+5, fill="#e4edff", outline="")
+        self.clock.configure(text=f"{self._short_clock(pos)} / {self._short_clock(self.duration)}")
+        self.play_button.configure(image=self.pause_icon if self.play_started is not None else self.play_icon)
 
     def _seek(self, event):
         if self.duration:
+            resume = self.play_started is not None
             self._stop_audio()
-            self.play_offset = max(0, min(self.duration, self.duration*event.x/max(1, self.canvas.winfo_width())))
+            width = max(1, event.widget.winfo_width())
+            ratio = (event.x-6)/max(1, width-12) if event.widget is self.seekbar else event.x/width
+            self.play_offset = max(0, min(self.duration, self.duration*ratio))
+            if resume and self.play_offset < self.duration:
+                self._play()
             self._draw_wave()
 
     def _play(self):
@@ -468,6 +758,7 @@ class SongTranslatorTab(ttk.Frame):
                         remaining -= len(data)//(src.getsampwidth()*src.getnchannels())
             winsound.PlaySound(str(clip), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
             self.play_offset, self.play_end, self.play_started = start, end, time.monotonic()
+            self._draw_wave()
         except (ImportError, OSError, RuntimeError, wave.Error) as exc:
             messagebox.showerror("Playback", str(exc))
 
@@ -483,5 +774,9 @@ class SongTranslatorTab(ttk.Frame):
 
     def shutdown(self):
         self.closed = True
+        try:
+            self.after_cancel(self._pump_job)
+        except (AttributeError, tk.TclError):
+            pass
         self._stop_audio()
         self._stop()

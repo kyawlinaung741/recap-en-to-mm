@@ -19,14 +19,14 @@ Full Movie Dub · Whisper + Gemini · Microsoft Edge TTS (Myanmar)
 ### စတင်အသုံးပြုပုံ
 
 1. Windows 11 စက်အသစ်တွင် **INSTALL_REQUIREMENTS.bat** ကို တစ်ခါ run ပါ။ ပုံမှန် Song Translator အတွက် FFmpeg, Python, Faster Whisper, Gemini SDK စတဲ့ လိုအပ်သော package တွေကို ရှိပြီးသား setup က တစ်ခါတည်းတပ်ပေးပါတယ်။
-2. **RUN.bat → Song Translator** ကိုဖွင့်ပါ။ MP3/WAV/M4A/MP4 စတဲ့ ကိုယ်ပိုင်/ခွင့်ပြုထားတဲ့ဖိုင်ကို Browse လုပ်ပါ။
+2. **RUN.bat → Song Translator** ကိုဖွင့်ပါ။ MP3/WAV/M4A/MP4 စတဲ့ ကိုယ်ပိုင်/ခွင့်ပြုထားတဲ့ဖိုင်ကို အပေါ်ဘက် Source file → Browse ဖြင့် ရွေးပါ။ Output folder မှာ TXT/SRT ထုတ်မည့် folder ကို ရွေးပါ။
 3. Source language ကို Auto-detect သို့မဟုတ် သိထားတဲ့ဘာသာ ရွေးပါ။ Target က Myanmar ဖြစ်ပါတယ်။
 4. Whisper model ကို medium (multilingual) မှ စတင်စမ်းပါ။ Data သက်သာရန် small တို့ကို ရွေးနိုင်ပါတယ်။ ပထမဆုံး run မှသာ မရှိသေးသော Whisper model ကို download လုပ်ပါမယ်။ GTX 1070 8GB အတွက် Auto GPU / CPU က int8_float32 ကို စမ်းပြီး မကိုက်ညီလျှင် CPU fallback လုပ်ပါတယ်။ CUDA libraries မရှိရင် CPU ကို ကိုယ်တိုင်ရွေးလို့ရပါတယ်။
 5. AI engine ကို ရွေးပါ။
    - **Ollama (Local)**: Ollama ဖွင့်ထားပါ။ PowerShell တွင် `ollama list` ရိုက်ပါ။ Refresh installed Ollama models နှိပ်ပြီး ဒေါင်းပြီးသား model ကို ရွေးပါ၊ ဥပမာ `qwen3-local:8b` သို့မဟုတ် `qwen3:8b` (မိမိစာရင်းအတိုင်း နာမည်အတိအကျ)။ Model မရှိလျှင် error ပြပြီး အလိုအလျောက် download မလုပ်ပါ။ Ollama ကို သီးခြားတပ်ရမည်။ [Ollama Windows](https://ollama.com/download/windows)။ GPU အသုံးပြုမှုကို run နေစဉ် `ollama ps` ဖြင့် စစ်ပါ။
    - **Gemini**: Recap ထဲတွင်ရွေးထားသော .env ဖိုင်မှ GEMINI_API_KEY ကိုသုံးပါတယ်။ ကိုယ့် key အတွက် ရနိုင်တဲ့ model အမည်ကို ထည့်ပါ။ ဘာသာပြန်ရန် စာသားကို Gemini သို့ပေးပို့ပြီး အသံဖိုင်ကို local Whisper ကသာ ဖတ်ပါတယ်။ အင်တာနက်/API quota လိုပါတယ်။
 6. Literal / Natural / Poetic / Natural + Poetic ထဲမှ နောက်ဆုံးပုံစံကို အရင်စမ်းပါ။ **Start translation** နှိပ်ပါ။ Prepare → Transcribe → Analyze → Translate → Review အဆင့်တွေကို မြင်ရပါမယ်။
-7. Waveform ကို နှိပ်၍ seek လုပ်နိုင်ပါတယ်။ Play selected line နှိပ်ပြီး မူရင်းအသံကို နားထောင်ပါ။ Table မှ လိုင်းရွေး၍ မူရင်းစာသား၊ မြန်မာစာသား ပြင်ပြီး Apply line edit / mark reviewed နှိပ်ပါ။ လိုင်းအလိုက် မူရင်း start/end timestamp မပြောင်းပါ။
+7. Waveform နှင့် seek bar ကို နှိပ်၍ အချိန်ရွေးနိုင်ပါတယ်။ ▶/Ⅱ ဖြင့် နားထောင်/ခေတ္တရပ်နိုင်ပြီး Play line ဖြင့် ရွေးထားသော လိုင်းကို နားထောင်ပါ။ Table က လိုင်းကို double-click (သို့) Edit selected line နှိပ်၍ မူရင်းစာသားနှင့် မြန်မာစာသားကို ပြင်ပြီး Apply line edit / mark reviewed နှိပ်ပါ။ ညာဘက် Mood/Theme က AI analysis ရလဒ်ကို ပြသပြီး Review uncertain lines က စစ်ရန်လိုသောလိုင်းသာ ပြပေးမယ်။ View run log နဲ့ အသေးစိတ်ကြည့်ပါ။ လိုင်းအလိုက် မူရင်း start/end timestamp မပြောင်းပါ။
 8. **Export TXT / Export SRT** နှိပ်ပါ။ မြန်မာစာဖိုင်နဲ့ `_original` မူရင်းစာဖိုင်ကို အတူထုတ်ပါမယ်။ Flagged သို့မဟုတ် မပြီးသေးသောစာသားအတွက် အတည်ပြုချက်တောင်းမယ်။
 
 ### Optional Demucs — နောက်ခံတီးလုံးနှင့် သီဆိုသံခွဲရန်

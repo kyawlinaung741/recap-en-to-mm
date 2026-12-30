@@ -171,9 +171,9 @@ def transcribe_intel(path, language, duration):
 
 def transcribe_song(path, model, language, device, duration):
     from recap_runtime.services.whisper_service import WhisperTimestampService
-    def attempt(target):
+    def attempt():
         service = WhisperTimestampService(model_size=model, backend="faster-whisper",
-                                          device=target, compute_type="int8" if target == "cpu" else "int8_float32")
+                                          device="cuda", compute_type="int8_float32")
         try:
             service._ensure_model()
             emit("status", text=f"Whisper {service.device} / {service.compute_type}")
@@ -199,22 +199,24 @@ def transcribe_song(path, model, language, device, duration):
         finally:
             service._model = None
             gc.collect()
+    gpu_paths = [
+        ("NVIDIA CUDA", attempt),
+        ("Intel UHD", lambda: transcribe_intel(path, language, duration)),
+    ]
     if device in ("Intel UHD", "Intel UHD (tiny)"):
+        gpu_paths.reverse()
+
+    failures = []
+    for name, run in gpu_paths:
         try:
-            return transcribe_intel(path, language, duration)
-        except (ImportError, RuntimeError, OSError) as exc:
-            emit("status", text=f"Intel Whisper unavailable; using CPU Whisper tiny. {exc}")
-        # A failed Intel pipeline can leave native allocations until collected.
+            return run()
+        except (ImportError, RuntimeError, OSError, ValueError) as exc:
+            failures.append(f"{name}: {exc}")
+            emit("status", text=f"{name} Whisper failed: {exc}")
         gc.collect()
-        model = "tiny"
-        return attempt("cpu")
-    try:
-        return attempt("cpu" if device == "CPU" else "cuda")
-    except RuntimeError as exc:
-        if device == "CPU" or not any(word in str(exc).lower() for word in ("cuda", "cudnn", "cublas", "gpu", "dll", "memory")):
-            raise
-        emit("status", text="GPU unavailable; retrying Whisper on CPU")
-        return attempt("cpu")
+        if len(failures) == 1:
+            emit("status", text=f"Trying {gpu_paths[1][0]} for transcription")
+    raise RuntimeError("Both GPU transcription attempts failed. " + " | ".join(failures))
 
 
 def parse_json(text):

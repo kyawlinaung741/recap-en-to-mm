@@ -42,7 +42,7 @@ class SongTranslatorTab(ttk.Frame):
         self.log_view = self.editor = None
         self.language = tk.StringVar(value=saved.get("language", "Auto-detect"))
         self.whisper = tk.StringVar(value=saved.get("whisper", "medium"))
-        self.device = tk.StringVar(value=saved.get("device", "Auto GPU / CPU"))
+        self.device = tk.StringVar(value="Intel UHD (tiny)" if saved.get("device") == "Intel UHD (tiny)" else "NVIDIA CUDA")
         self.engine = tk.StringVar(value=saved.get("engine", "Ollama"))
         self.ollama_model = tk.StringVar(value=saved.get("ollama_model", "qwen3-local:8b"))
         self.gemini_model = tk.StringVar(value=saved.get("gemini_model", cfg.get("gemini_text_model", "gemini-4-hydrogen")))
@@ -195,7 +195,7 @@ class SongTranslatorTab(ttk.Frame):
         setting(0, "Vocal separation:", separation)
         setting(1, "ASR:", ttk.Entry(settings, textvariable=self.asr_name, style="Song.TEntry", width=13, state="readonly"))
         setting(2, "Model:", combo(settings, self.whisper, ("small", "medium", "large-v3", "turbo"), 13))
-        setting(3, "Device:", combo(settings, self.device, ("Auto GPU / CPU", "CPU"), 13))
+        setting(3, "Device:", combo(settings, self.device, ("NVIDIA CUDA", "Intel UHD (tiny)"), 13))
         engines = tk.Frame(settings, bg=PANEL)
         for value in ("Ollama", "Gemini"):
             track(ttk.Radiobutton(engines, text=value, variable=self.engine, value=value,
@@ -410,7 +410,7 @@ class SongTranslatorTab(ttk.Frame):
         separate = tk.BooleanVar(value=self.separate.get())
         for row, title, var, choices in (
             (1, "Whisper model", whisper, ("small", "medium", "large-v3", "turbo")),
-            (2, "Device", device, ("Auto GPU / CPU", "CPU")),
+            (2, "Device", device, ("NVIDIA CUDA", "Intel UHD (tiny)")),
         ):
             ttk.Label(body, text=title).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=6)
             ttk.Combobox(body, textvariable=var, values=choices, state="readonly").grid(

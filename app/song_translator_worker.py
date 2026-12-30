@@ -116,6 +116,39 @@ def waveform(path, bins=320):
     return frames / rate, peaks
 
 
+def transcribe_intel(path, language, duration):
+    import openvino as ov
+    import openvino_genai as genai
+    from huggingface_hub import snapshot_download
+    import numpy as np
+
+    core = ov.Core()
+    device = next((d for d in core.available_devices if d.startswith("GPU")
+                   and "Intel" in core.get_property(d, "FULL_DEVICE_NAME")), None)
+    if device is None:
+        raise RuntimeError("OpenVINO did not detect an Intel GPU.")
+    emit("status", text=f"Whisper tiny / {core.get_property(device, 'FULL_DEVICE_NAME')}")
+    folder = snapshot_download("OpenVINO/whisper-tiny-int8-ov",
+                               allow_patterns=["*.xml", "*.bin", "*.json"])
+    with wave.open(str(path), "rb") as audio:
+        if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000):
+            raise ValueError("Intel Whisper requires 16 kHz mono PCM audio.")
+        samples = np.frombuffer(audio.readframes(audio.getnframes()), dtype="<i2").astype(np.float32)
+    pipe = genai.WhisperPipeline(folder, device)
+    options = {"return_timestamps": True, "task": "transcribe"}
+    if language != "auto":
+        options["language"] = f"<|{language}|>"
+    result = pipe.generate((samples / 32768).tolist(), **options)
+    rows = []
+    for chunk in result.chunks:
+        start, end = max(0., float(chunk.start_ts)), min(duration, float(chunk.end_ts))
+        text = chunk.text.strip()
+        if text and end > start:
+            rows.append({"id": len(rows)+1, "start": round(start, 3), "end": round(end, 3),
+                         "original": text, "translation": "", "flags": [], "avg_logprob": None})
+    return rows, language
+
+
 def transcribe_song(path, model, language, device, duration):
     from recap_runtime.services.whisper_service import WhisperTimestampService
     def attempt(target):
@@ -146,6 +179,15 @@ def transcribe_song(path, model, language, device, duration):
         finally:
             service._model = None
             gc.collect()
+    if device in ("Intel UHD", "Intel UHD (tiny)"):
+        try:
+            return transcribe_intel(path, language, duration)
+        except (ImportError, RuntimeError, OSError) as exc:
+            emit("status", text=f"Intel Whisper unavailable; using CPU Whisper tiny. {exc}")
+        # A failed Intel pipeline can leave native allocations until collected.
+        gc.collect()
+        model = "tiny"
+        return attempt("cpu")
     try:
         return attempt("cpu" if device == "CPU" else "cuda")
     except RuntimeError as exc:

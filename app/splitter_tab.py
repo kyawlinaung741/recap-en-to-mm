@@ -17,7 +17,7 @@ import splitter as sp
 from core import OUTPUT_RATIOS, QUALITY_LABELS, output_canvas, probe_video_size, video_quality
 from preview_tools import extract_preview_frame, probe_duration as preview_probe_duration
 
-from ui_theme import BG, PANEL, FIELD, BORDER, FG, MUTED, SUCCESS, ACCENT
+from ui_theme import BG, PANEL, FIELD, BORDER, FG, MUTED, SUCCESS, ACCENT, ON_ACCENT
 RATIOS = ("Original",) + tuple(r for r in OUTPUT_RATIOS if r != "Original")
 FILL_LABELS = {"blur": "Blur background", "black": "Black bars", "crop": "Crop to fill"}
 VIDEO_TYPES = [("Video", "*.mp4 *.mkv *.mov *.webm *.avi"), ("All", "*.*")]
@@ -146,7 +146,7 @@ class SplitterTab(ttk.Frame):
         files = ttk.Frame(box)
         files.grid(row=1, column=0, sticky="ew", pady=(4, 2))
         files.columnconfigure(0, weight=1)
-        self.file_list = tk.Listbox(files, height=6, bg=FIELD, fg=FG, selectbackground=ACCENT, selectforeground="white",
+        self.file_list = tk.Listbox(files, height=6, bg=FIELD, fg=FG, selectbackground=ACCENT, selectforeground=ON_ACCENT,
                                     highlightthickness=1, highlightbackground=BORDER, relief="flat",
                                     activestyle="none", exportselection=False)
         self.file_list.grid(row=0, column=0, sticky="ew")

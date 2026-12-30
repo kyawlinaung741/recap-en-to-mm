@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from song_translator_worker import EVENT, MODES, export_srt, export_text, srt_time, write_json, parse_time, Translator
 
-from ui_theme import BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER, SUCCESS, DANGER
+from ui_theme import BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER, SUCCESS, DANGER, ON_ACCENT
 LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese": "ja",
              "Korean": "ko", "Thai": "th", "Hindi": "hi", "Spanish": "es", "French": "fr",
              "Vietnamese": "vi", "Myanmar": "my", "Indonesian": "id", "Russian": "ru"}
@@ -96,7 +96,7 @@ class SongTranslatorTab(ttk.Frame):
                         bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER, font=("Segoe UI", 11))
         style.map("Song.TButton", background=[("disabled", FIELD), ("active", BORDER)],
                   foreground=[("disabled", MUTED)])
-        style.configure("Song.Start.TButton", background=ACCENT, foreground="#ffffff",
+        style.configure("Song.Start.TButton", background=ACCENT, foreground=ON_ACCENT,
                         font=("Segoe UI Semibold", 12), padding=(8, 10), bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT)
         style.map("Song.Start.TButton", background=[("disabled", BORDER), ("active", ACCENT)])
         style.configure("Song.TRadiobutton", background=PANEL, foreground=FG, font=("Segoe UI", 11))
@@ -107,7 +107,7 @@ class SongTranslatorTab(ttk.Frame):
                         rowheight=43, font=("Myanmar Text", 11), bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
         style.configure("Song.Treeview.Heading", background=BG, foreground=FG,
                         font=("Segoe UI Semibold", 11), padding=(7, 8), relief="flat", bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
-        style.map("Song.Treeview", background=[("selected", ACCENT)], foreground=[("selected", "#ffffff")])
+        style.map("Song.Treeview", background=[("selected", ACCENT)], foreground=[("selected", ON_ACCENT)])
 
         def panel(parent, **kwargs):
             return tk.Frame(parent, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, **kwargs)
@@ -863,7 +863,7 @@ class SongTranslatorTab(ttk.Frame):
             color = ACCENT if done or current else BORDER
             canvas.create_oval(x-10, 4, x+10, 24, outline=color, width=2, fill=ACCENT if done else PANEL)
             if done:
-                canvas.create_text(x, 14, text="✓", fill="#ffffff", font=("Segoe UI Semibold", 10))
+                canvas.create_text(x, 14, text="✓", fill=ON_ACCENT, font=("Segoe UI Semibold", 10))
             canvas.create_text(x+17, 14, text=title, anchor="w", fill=FG if done or current else MUTED,
                                font=("Segoe UI", 9 if w < 900 else 10))
             if i < len(labels)-1 and step > 125:

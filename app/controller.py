@@ -35,7 +35,8 @@ JOBS_DIR.mkdir(parents=True, exist_ok=True)
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 EVENT_PREFIX = "@@VRS_EVENT@@"
 
-from ui_theme import BG, PANEL, FIELD, BORDER, FG, MUTED, ACCENT, ACCENT_HOVER, DANGER, SUCCESS, PALETTES, THEME_NAME
+from ui_icons import nav_icon
+from ui_theme import BG, PANEL, FIELD, BORDER, FG, MUTED, ACCENT, ACCENT_HOVER, DANGER, SUCCESS, PALETTES, THEME_NAME, TAB_COLORS, ON_ACCENT
 PREVIEW_W = 640
 PREVIEW_H = 360
 
@@ -227,11 +228,11 @@ class App(tk.Tk):
         self._drag_start: tuple[float, float] | None = None
         self._drag_original = None
 
-        self._apply_light_theme()
+        self._apply_dark_theme()
         self._build()
         self.after(150, self._pump)
 
-    def _apply_light_theme(self) -> None:
+    def _apply_dark_theme(self) -> None:
         style = ttk.Style(self)
         try:
             style.theme_use("clam")
@@ -253,10 +254,10 @@ class App(tk.Tk):
         style.map("TButton", background=[("active", BORDER), ("disabled", PANEL)], foreground=[("disabled", MUTED)])
         style.configure("Compact.TButton", background=FIELD, foreground=FG, bordercolor=BORDER, padding=(6, 2))
         style.map("Compact.TButton", background=[("active", BORDER), ("disabled", PANEL)], foreground=[("disabled", MUTED)])
-        style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT, padding=(12, 7), font=("Segoe UI Semibold", 10))
+        style.configure("Accent.TButton", background=ACCENT, foreground=ON_ACCENT, bordercolor=ACCENT, padding=(12, 7), font=("Segoe UI Semibold", 10))
         style.map("Accent.TButton", background=[("active", ACCENT_HOVER), ("disabled", BORDER)], foreground=[("disabled", MUTED)])
-        style.configure("Danger.TButton", background="#fce8eb", foreground="#9d1b30", bordercolor="#efbdc5", padding=(10, 6))
-        style.map("Danger.TButton", background=[("active", "#f8d5dc")])
+        style.configure("Danger.TButton", background="#332129", foreground=DANGER, bordercolor="#58323c", padding=(10, 6))
+        style.map("Danger.TButton", background=[("active", "#452832")])
         style.configure("TCheckbutton", background=BG, foreground=FG)
         style.map("TCheckbutton", background=[("active", BG)], foreground=[("active", FG)])
         style.configure("Horizontal.TProgressbar", troughcolor=FIELD, background=ACCENT, bordercolor=FIELD, lightcolor=ACCENT, darkcolor=ACCENT)
@@ -264,10 +265,33 @@ class App(tk.Tk):
         style.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(14, 5), bordercolor=BORDER)
         style.map("TNotebook.Tab", background=[("selected", FIELD)], foreground=[("selected", FG)])
         style.configure("Tools.TNotebook.Tab", font=("Segoe UI Semibold", 11), padding=(22, 7))
+        # Clam leaves several controls at its default light colors unless styled explicitly.
+        for name in ("TScrollbar", "Vertical.TScrollbar", "Horizontal.TScrollbar"):
+            style.configure(name, background=BORDER, troughcolor=FIELD, arrowcolor=MUTED,
+                            bordercolor=FIELD, lightcolor=BORDER, darkcolor=FIELD)
+            style.map(name, background=[("active", MUTED)])
+        style.configure("TSpinbox", fieldbackground=FIELD, foreground=FG, background=PANEL,
+                        arrowcolor=MUTED, bordercolor=BORDER)
+        style.configure("TMenubutton", background=FIELD, foreground=FG, bordercolor=BORDER,
+                        arrowcolor=MUTED, padding=(10, 6))
+        style.map("TMenubutton", background=[("active", BORDER)], foreground=[("active", FG)])
+        style.configure("TRadiobutton", background=BG, foreground=FG, indicatorcolor=FIELD)
+        style.map("TRadiobutton", background=[("active", BG)], indicatorcolor=[("selected", ACCENT)])
+        style.configure("TCheckbutton", indicatorcolor=FIELD)
+        style.map("TCheckbutton", indicatorcolor=[("selected", ACCENT)])
+        style.configure("TScale", background=BORDER, troughcolor=FIELD)
+        style.configure("Treeview", background=FIELD, fieldbackground=FIELD, foreground=FG, bordercolor=BORDER)
+        style.configure("Treeview.Heading", background=PANEL, foreground=FG, bordercolor=BORDER)
+        style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", ON_ACCENT)])
+        style.configure("TPanedwindow", background=BG)
+        if sys.platform == "win32":
+            from ui_icons import dark_titlebar
+            self.bind_all("<Map>", lambda event: dark_titlebar(event.widget)
+                          if isinstance(event.widget, (tk.Tk, tk.Toplevel)) else None, add="+")
         self.option_add("*TCombobox*Listbox.background", FIELD)
         self.option_add("*TCombobox*Listbox.foreground", FG)
         self.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
-        self.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+        self.option_add("*TCombobox*Listbox.selectForeground", ON_ACCENT)
 
     def _build(self) -> None:
         # Layout V33: one-line header, compact source bar, then three resizable panes
@@ -277,10 +301,18 @@ class App(tk.Tk):
         # A persistent header makes the three tools easy to switch between.
         nav = tk.Frame(self, bg=PANEL, padx=16, pady=9)
         nav.pack(fill="x")
-        tk.Label(nav, text="R", bg=ACCENT, fg="white", font=("Segoe UI Semibold", 13),
+        nav.columnconfigure(0, weight=1, uniform="navside")
+        nav.columnconfigure(2, weight=1, uniform="navside")
+        brand = tk.Frame(nav, bg=PANEL)
+        brand.grid(row=0, column=0, sticky="w")
+        tk.Label(brand, text="R", bg=ACCENT, fg=ON_ACCENT, font=("Segoe UI Semibold", 13),
                  padx=8, pady=3).pack(side="left", padx=(0, 10))
-        tk.Label(nav, text="Recap → Myanmar", bg=PANEL, fg=FG,
-                 font=("Segoe UI Semibold", 15)).pack(side="left", padx=(0, 28))
+        tk.Label(brand, text="Recap → Myanmar", bg=PANEL, fg=FG,
+                 font=("Segoe UI Semibold", 15)).pack(side="left")
+        nav_center = tk.Frame(nav, bg=PANEL)
+        nav_center.grid(row=0, column=1)
+        nav_right = tk.Frame(nav, bg=PANEL)
+        nav_right.grid(row=0, column=2, sticky="e")
         self.tools_tabs = ttk.Notebook(self, style="Tools.TNotebook")
         self.tools_tabs.pack(fill="both", expand=True)
         recap_tab = ttk.Frame(self.tools_tabs)
@@ -302,20 +334,29 @@ class App(tk.Tk):
                         bordercolor=FIELD, lightcolor=FIELD, darkcolor=FIELD)
         style.map("Nav.TButton", background=[("active", BORDER)])
         nav_buttons = []
-        for title, tab in (("Recap", recap_tab), ("Splitter", self.splitter_tab), ("Song Translator", self.song_tab)):
-            btn = ttk.Button(nav, text=title, style="Nav.TButton",
+        self.nav_icons = []
+        for index, (title, tab, kind) in enumerate((("Recap", recap_tab, "recap"),
+                ("Splitter", self.splitter_tab, "splitter"), ("Song Translator", self.song_tab, "song"))):
+            color = TAB_COLORS[index]
+            icon = nav_icon(self, kind, color)
+            self.nav_icons.append(icon)
+            active_style = f"Nav{index}.Active.TButton"
+            tint = ("#38271f", "#1c304a", "#30243f")[index]
+            style.configure(active_style, background=tint, foreground=color, padding=(12, 6),
+                            bordercolor=color, lightcolor=color, darkcolor=tint)
+            style.map(active_style, background=[("active", tint)], foreground=[("disabled", MUTED)])
+            btn = ttk.Button(nav_center, text=title, image=icon, compound="left", style="Nav.TButton",
                              command=lambda page=tab: self.tools_tabs.select(page))
-            btn.pack(side="left", padx=(0, 7))
-            nav_buttons.append((btn, tab))
-
+            btn.pack(side="left", padx=4)
+            nav_buttons.append((btn, tab, active_style))
         def update_nav(_event=None):
             selected = self.tools_tabs.select()
-            for btn, tab in nav_buttons:
-                btn.configure(style="Accent.TButton" if selected == str(tab) else "Nav.TButton")
-        theme_button = ttk.Menubutton(nav, text="Appearance ▾")
+            for btn, tab, active_style in nav_buttons:
+                btn.configure(style=active_style if selected == str(tab) else "Nav.TButton")
+        theme_button = ttk.Menubutton(nav_right, text="Appearance ▾")
         theme_button.pack(side="right")
         theme_menu = tk.Menu(theme_button, tearoff=False, bg=PANEL, fg=FG,
-                             activebackground=ACCENT, activeforeground="white")
+                             activebackground=ACCENT, activeforeground=ON_ACCENT)
         theme_choice = tk.StringVar(value=THEME_NAME)
         def choose_theme():
             previous = self.cfg.get("ui_theme", THEME_NAME)
@@ -853,7 +894,7 @@ class App(tk.Tk):
         frame.columnconfigure(0, weight=1)
         box = tk.Text(
             frame, wrap="word", width=36, height=12, bg=FIELD, fg=FG,
-            insertbackground=FG, selectbackground=ACCENT, selectforeground="#ffffff",
+            insertbackground=FG, selectbackground=ACCENT, selectforeground=ON_ACCENT,
             relief="flat", borderwidth=0, padx=8, pady=8, font=("Consolas", 9),
         )
         box.grid(row=0, column=0, sticky="nsew")

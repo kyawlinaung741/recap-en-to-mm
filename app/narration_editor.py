@@ -161,7 +161,7 @@ class NarrationEditor(tk.Toplevel):
         self.on_saved = on_saved
         c = colors or {}
         self.bg, self.panel, self.fg, self.muted = (
-            c.get("bg", "#0d0f14"), c.get("panel", "#151922"), c.get("fg", "#e7eaf0"), c.get("muted", "#9da7b6"))
+            c.get("bg", "#101216"), c.get("panel", "#191c22"), c.get("fg", "#c4ccd8"), c.get("muted", "#8d99ab"))
 
         self.plan = json.loads(self.plan_path.read_text(encoding="utf-8"))
         self.segments = normalize_segments(self.plan)
@@ -215,7 +215,7 @@ class NarrationEditor(tk.Toplevel):
                   style="Muted.TLabel").pack(side="left", padx=(12, 0))
 
         self.problem_var = tk.StringVar()
-        self.problem_label = tk.Label(self, textvariable=self.problem_var, bg=self.bg, fg="#b42336",
+        self.problem_label = tk.Label(self, textvariable=self.problem_var, bg=self.bg, fg="#ef7785",
                                       anchor="w", justify="left", font=("Segoe UI", 10))
         self.problem_label.pack(side="bottom", fill="x", padx=10, pady=(6, 0))
 
@@ -296,7 +296,7 @@ class NarrationEditor(tk.Toplevel):
     def _refresh_problems(self) -> None:
         problems = narration_problems(self._current_text())
         self.problem_var.set(("⚠️ " + " · ".join(problems)) if problems else "✅ No English words / script problems found")
-        self.problem_label.configure(fg="#b42336" if problems else "#20734b")
+        self.problem_label.configure(fg="#ef7785" if problems else "#65c69c")
 
     def _go(self) -> None:
         try:

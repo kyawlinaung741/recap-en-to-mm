@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import wave
 from pathlib import Path
 
@@ -203,6 +204,7 @@ class Translator:
             raise ValueError("Enter an installed Ollama model or Gemini model name.")
         if self.engine == "Ollama":
             import requests
+            self.retryable_connection_errors = (requests.exceptions.Timeout, requests.exceptions.ConnectionError)
             self.session = requests.Session()
             self.session.trust_env = False
             self.base = "http://127.0.0.1:11434"
@@ -240,12 +242,23 @@ class Translator:
             if self.romanize:
                 prompt += '\nFor each line also return a "romanization" string with a Latin-script reading of the Myanmar translation.'
         if self.engine == "Ollama":
-            reply = self.session.post(self.base + "/api/chat", json={
-                "model": self.model, "messages": [{"role": "user", "content": prompt}],
-                "stream": False, "format": "json", "keep_alive": 0,
-                "options": {"temperature": self.temperature, "num_ctx": 4096}}, timeout=(10, 180))
-            reply.raise_for_status()
-            return parse_json(reply.json()["message"]["content"])
+            for attempt, read_timeout in enumerate((180, 300, 300), 1):
+                try:
+                    reply = self.session.post(self.base + "/api/chat", json={
+                        "model": self.model, "messages": [{"role": "user", "content": prompt}],
+                        "stream": False, "format": "json", "keep_alive": "5m",
+                        "options": {"temperature": self.temperature, "num_ctx": 4096}}, timeout=(10, read_timeout))
+                    reply.raise_for_status()
+                    return parse_json(reply.json()["message"]["content"])
+                except self.retryable_connection_errors as exc:
+                    if attempt == 3:
+                        raise RuntimeError(
+                            "Ollama did not respond after 3 attempts. Check that Ollama is running "
+                            "and try a smaller local model if generation stays slow."
+                        ) from exc
+                    delay = 5 * attempt
+                    emit("log", text=f"Ollama {type(exc).__name__}; retry {attempt}/2 in {delay}s.")
+                    time.sleep(delay)
         contents = prompt if audio is None else [prompt, self.types.Part.from_bytes(data=audio, mime_type="audio/wav")]
         response = self.client.models.generate_content(model=self.model, contents=contents,
             config=self.types.GenerateContentConfig(temperature=self.temperature, response_mime_type="application/json"))

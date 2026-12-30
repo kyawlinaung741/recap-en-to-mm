@@ -41,10 +41,9 @@ def _clock(seconds: float) -> str:
 
 class SplitterTab(ttk.Frame):
     def __init__(self, master: tk.Misc, *, cfg: dict, save: Callable[[], None], tool: Callable[[str], str],
-                 logs_dir: Path, can_start: Callable[[], bool] = lambda: True) -> None:
+                 logs_dir: Path) -> None:
         super().__init__(master, padding=(12, 8, 12, 8))
         self.cfg, self._save, self._tool, self.logs_dir = cfg, save, tool, logs_dir
-        self._can_start = can_start
         saved = {**DEFAULTS, **(cfg.get("splitter") or {})}
         self.files: list[Path] = []
         self.msgq: queue.Queue[tuple[str, Any]] = queue.Queue()
@@ -596,9 +595,6 @@ class SplitterTab(ttk.Frame):
         threading.Thread(target=work, daemon=True).start()
 
     def _start(self) -> None:
-        if not self._can_start():
-            messagebox.showwarning("Splitter", "Wait for Song Translator to finish or stop it first.")
-            return
         if self.worker and self.worker.is_alive():
             return
         if not self.files:
@@ -663,4 +659,3 @@ class SplitterTab(ttk.Frame):
             os.startfile(str(target))  # noqa: S606 - Windows tool
         except Exception as exc:
             messagebox.showinfo("Splitter", f"{target}\n\n{exc}")
-

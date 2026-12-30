@@ -21,7 +21,6 @@ from core import (FRAME_FILLS, OUTPUT_RATIOS, QUALITY_LABELS, normalize_segments
 from preview_tools import probe_duration as preview_probe_duration, extract_preview_frame, scale_logo_preview
 from narration_editor import NarrationEditor, failed_segment_from_error
 from splitter_tab import SplitterTab
-from song_translator_tab import SongTranslatorTab
 from gemini_tts import GEMINI_VOICES
 from recap_planner import SOURCE_LANGUAGES
 from recap_subtitles import SubtitleControls
@@ -288,19 +287,10 @@ class App(tk.Tk):
         recap_tab = ttk.Frame(self.tools_tabs)
         self.tools_tabs.add(recap_tab, text="Recap")
         self.splitter_tab = SplitterTab(self.tools_tabs, cfg=self.cfg, save=lambda: save_config(self.cfg),
-                                        tool=lambda name: _tool_path(self.cfg, name), logs_dir=LOGS_DIR,
-                                        can_start=lambda: not self.song_tab.busy)
+                                        tool=lambda name: _tool_path(self.cfg, name), logs_dir=LOGS_DIR)
         self.tools_tabs.add(self.splitter_tab, text="Splitter")
-        self.song_tab = SongTranslatorTab(self.tools_tabs, cfg=self.cfg, save=lambda: save_config(self.cfg),
-                                         tool=lambda name: _tool_path(self.cfg, name), jobs_dir=JOBS_DIR,
-                                         env_path=lambda: self.gemini_env.get(),
-                                         can_start=lambda: not ((self.worker and self.worker.is_alive()) or
-                                                               (self.splitter_tab.worker and self.splitter_tab.worker.is_alive())))
-        self.tools_tabs.add(self.song_tab, text="Song Translator")
         if self.cfg.get("last_tool_tab") == "splitter":
             self.tools_tabs.select(self.splitter_tab)
-        elif self.cfg.get("last_tool_tab") == "song":
-            self.tools_tabs.select(self.song_tab)
         outer = ttk.Frame(recap_tab, padding=(12, 8, 12, 8))
         outer.pack(fill="both", expand=True)
         outer.columnconfigure(0, weight=1)
@@ -669,10 +659,8 @@ class App(tk.Tk):
     def _on_close(self) -> None:
         self._save_pane_layout()
         self.splitter_tab.shutdown()
-        self.song_tab.shutdown()
         try:
-            self.cfg["last_tool_tab"] = ("song" if self.tools_tabs.select() == str(self.song_tab) else
-                                         "splitter" if self.tools_tabs.select() == str(self.splitter_tab) else "recap")
+            self.cfg["last_tool_tab"] = "splitter" if self.tools_tabs.select() == str(self.splitter_tab) else "recap"
             save_config(self.cfg)
         except Exception:
             pass
@@ -1554,9 +1542,6 @@ class App(tk.Tk):
         return result
 
     def _start(self) -> None:
-        if self.song_tab.busy:
-            messagebox.showwarning("Recap", "Wait for Song Translator to finish or stop it first.")
-            return
         if self.worker and self.worker.is_alive():
             return
         try:
@@ -1819,4 +1804,3 @@ class App(tk.Tk):
 
 if __name__ == "__main__":
     App().mainloop()
-

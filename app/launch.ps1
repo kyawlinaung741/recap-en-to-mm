@@ -16,7 +16,7 @@ try {
         try { $Config = Get-Content -Raw -Encoding UTF8 -LiteralPath $ConfigPath | ConvertFrom-Json } catch { $Config = $null }
     }
 
-    foreach ($f in @('recap_runtime\services\whisper_service.py', 'recap_runtime\services\ai_service.py', 'app\check_python.py', 'app\song_translator_tab.py', 'app\song_translator_worker.py')) {
+    foreach ($f in @('recap_runtime\services\whisper_service.py', 'recap_runtime\services\ai_service.py', 'app\check_python.py')) {
         if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { Fail ('Bundled file missing: ' + $f) 12 }
     }
 
@@ -63,4 +63,3 @@ catch {
     Write-Host ('UNHANDLED ERROR: ' + $_.Exception.Message) -ForegroundColor Red
     exit 99
 }
-

@@ -8,8 +8,7 @@
 #   .venv\Scripts\python.exe -m pip install -r requirements.txt
 #   .venv\Scripts\python.exe -m playwright install chromium
 #
-# Recap and Song Translator (Gemini mode) need a Gemini key. Splitter and local Ollama mode do not.
-# Song Translator uses these same packages; optional Demucs is installed separately.
+# A Gemini key is needed only for Recap; Splitter needs no key or Whisper model.
 
 google-genai==2.34.0        # Gemini translation; latest v2 line, avoids v3 API-default breaking change
 python-dotenv==1.0.1        # reads the Gemini key from .env
@@ -21,4 +20,3 @@ pillow==12.3.0              # overlays, preview
 requests==2.32.3
 playwright==1.62.0          # Myanmar text renderer (Chromium)
 fonttools==4.63.0           # installed Myanmar fonts for the narration subtitles
-

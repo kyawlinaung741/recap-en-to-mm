@@ -1,4 +1,4 @@
-# Recap → Myanmar (+ Splitter + Song Translator)
+# Recap → Myanmar (+ Splitter)
 
 **English၊ တရုတ်၊ ဟိန္ဒီ၊ ကိုရီးယား … ဘယ်ဘာသာနဲ့ ပြောထားတဲ့ recap / ဇာတ်လမ်းပြော video ကိုမဆို မြန်မာအသံနဲ့ ပြန်ထုတ်ပေးတဲ့ Windows tool**
 Full Movie Dub · Whisper + Gemini · Microsoft Edge TTS (Myanmar)
@@ -7,42 +7,8 @@ Full Movie Dub · Whisper + Gemini · Microsoft Edge TTS (Myanmar)
 > English: turns a recap/story video narrated in English, Chinese, Hindi, Korean … (detected by itself)
 > into the same complete movie with Myanmar (Burmese) dialogue. The original picture timeline is preserved;
 > Myanmar TTS is placed at the original speech timestamps, while original music/effects remain outside dialogue.
-> The **Splitter** tab cuts long videos into parts; **Song Translator** transcribes and translates user-provided audio into editable Myanmar lyrics and subtitle text.
+> A second tab, **Splitter**, cuts long videos into parts.
 > See the [English section](#english) below.
-
----
-
-## Song Translator — နိုင်ငံခြားသီချင်းစာသား မြန်မာလို ဘာသာပြန်ရန်
-
-**Nara SAR မလိုပါ။** ဒီ tab က ကိုယ်တိုင်ထည့်ပေးတဲ့ အသံ/ဗီဒီယိုကို စာသားထုတ်ပြီး မြန်မာလို ပြန်ပေးပါတယ်။ သီချင်းအသံ အသစ်ထုတ်ခြင်း၊ TTS၊ သီချင်း download လုပ်ခြင်း မပါဝင်ပါ။
-
-### စတင်အသုံးပြုပုံ
-
-1. Windows 11 စက်အသစ်တွင် **INSTALL_REQUIREMENTS.bat** ကို တစ်ခါ run ပါ။ ပုံမှန် Song Translator အတွက် FFmpeg, Python, Faster Whisper, Gemini SDK စတဲ့ လိုအပ်သော package တွေကို ရှိပြီးသား setup က တစ်ခါတည်းတပ်ပေးပါတယ်။
-2. **RUN.bat → Song Translator** ကိုဖွင့်ပါ။ MP3/WAV/M4A/MP4 စတဲ့ ကိုယ်ပိုင်/ခွင့်ပြုထားတဲ့ဖိုင်ကို Browse လုပ်ပါ။
-3. Source language ကို Auto-detect သို့မဟုတ် သိထားတဲ့ဘာသာ ရွေးပါ။ Target က Myanmar ဖြစ်ပါတယ်။
-4. Whisper model ကို medium (multilingual) မှ စတင်စမ်းပါ။ Data သက်သာရန် small တို့ကို ရွေးနိုင်ပါတယ်။ ပထမဆုံး run မှသာ မရှိသေးသော Whisper model ကို download လုပ်ပါမယ်။ GTX 1070 8GB အတွက် Auto GPU / CPU က int8_float32 ကို စမ်းပြီး မကိုက်ညီလျှင် CPU fallback လုပ်ပါတယ်။ CUDA libraries မရှိရင် CPU ကို ကိုယ်တိုင်ရွေးလို့ရပါတယ်။
-5. AI engine ကို ရွေးပါ။
-   - **Ollama (Local)**: Ollama ဖွင့်ထားပါ။ PowerShell တွင် `ollama list` ရိုက်ပါ။ Refresh installed Ollama models နှိပ်ပြီး ဒေါင်းပြီးသား model ကို ရွေးပါ၊ ဥပမာ `qwen3-local:8b` သို့မဟုတ် `qwen3:8b` (မိမိစာရင်းအတိုင်း နာမည်အတိအကျ)။ Model မရှိလျှင် error ပြပြီး အလိုအလျောက် download မလုပ်ပါ။ Ollama ကို သီးခြားတပ်ရမည်။ [Ollama Windows](https://ollama.com/download/windows)။ GPU အသုံးပြုမှုကို run နေစဉ် `ollama ps` ဖြင့် စစ်ပါ။
-   - **Gemini**: Recap ထဲတွင်ရွေးထားသော .env ဖိုင်မှ GEMINI_API_KEY ကိုသုံးပါတယ်။ ကိုယ့် key အတွက် ရနိုင်တဲ့ model အမည်ကို ထည့်ပါ။ ဘာသာပြန်ရန် စာသားကို Gemini သို့ပေးပို့ပြီး အသံဖိုင်ကို local Whisper ကသာ ဖတ်ပါတယ်။ အင်တာနက်/API quota လိုပါတယ်။
-6. Literal / Natural / Poetic / Natural + Poetic ထဲမှ နောက်ဆုံးပုံစံကို အရင်စမ်းပါ။ **Start translation** နှိပ်ပါ။ Prepare → Transcribe → Analyze → Translate → Review အဆင့်တွေကို မြင်ရပါမယ်။
-7. Waveform ကို နှိပ်၍ seek လုပ်နိုင်ပါတယ်။ Play selected line နှိပ်ပြီး မူရင်းအသံကို နားထောင်ပါ။ Table မှ လိုင်းရွေး၍ မူရင်းစာသား၊ မြန်မာစာသား ပြင်ပြီး Apply line edit / mark reviewed နှိပ်ပါ။ လိုင်းအလိုက် မူရင်း start/end timestamp မပြောင်းပါ။
-8. **Export TXT / Export SRT** နှိပ်ပါ။ မြန်မာစာဖိုင်နဲ့ `_original` မူရင်းစာဖိုင်ကို အတူထုတ်ပါမယ်။ Flagged သို့မဟုတ် မပြီးသေးသောစာသားအတွက် အတည်ပြုချက်တောင်းမယ်။
-
-### Optional Demucs — နောက်ခံတီးလုံးနှင့် သီဆိုသံခွဲရန်
-
-ပုံမှန်အားဖြင့် မလိုပါ။ အသံဖမ်းမကောင်းမှ **INSTALL_SONG_EXTRAS.bat** ကို run ပြီး ခွင့်ပြုပါ။ ဒီ installer က `.venv-demucs` သီးခြား environment ထဲတွင် CPU PyTorch/Demucs တပ်ဆင်ပေးမည်။ ပထမအကြိမ်အသုံးပြုရာတွင် htdemucs model download လုပ်မည်။ Recap/Splitter environment နှင့် Ollama model ဖိုင်များကို မပြောင်းပါ။ CPU vocal separation က ကြာနိုင်ပြီး Disk/Internet ပိုလိုအပ်သည်။ ပြီးမှ Separate vocals check လုပ်ပါ။ ဖွင့်မထားလျှင် ဒီ dependency မလိုအပ်ပါ။
-
-### ကိုးကားရန် / ပြဿနာဖြေရှင်းရန်
-
-- အကြောင်းအရာ သို့မဟုတ် အချိန်မှားနိုင်သော စာသားများကို review flags ဖြင့် သတိပေးသည်။ သီဆိုသံ ASR အတိအကျမဟုတ်နိုင်၊ အထူးသဖြင့် တီးလုံးကျယ်၊ အသံပေါင်းများသော ဖိုင်များတွင် လူကိုယ်တိုင် ပြန်စစ်ရန် လိုပါသည်။ Flag မရှိခြင်းသည် အမှားမရှိကြောင်း အာမခံချက်မဟုတ်ပါ။
-- Song Translator နှင့် Recap/Splitter အလုပ်များကို တပြိုင်နက်စခြင်း မပြုပါ။ GTX 1070 VRAM သက်သာစေရန် Whisper model ကို ဘာသာပြန်မတိုင်မီ release လုပ်ပြီး Ollama API ကို keep_alive=0 သုံးထားသည်။ Ollama က GPU အသုံးပြုခြင်းရှိမရှိကို သီးခြားစစ်ပါ။
-- Stop သည် worker နှင့် ၎င်း၏ FFmpeg/Demucs child process များကို ရပ်စေမည်။ Ollama/Gemini server က စပြီးသား request ကို အဆုံးသတ်ချိန်အထိ ဆက်လုပ်နိုင်သည်။
-- `jobs/songs/<job-id>/result.json` တွင် တဖြည်းဖြည်းသိမ်းထားသော မူရင်း transcript/ဘာသာပြန်ရလဒ် ရှိမည်။ `reviewed.json` တွင် လက်ဖြင့်ပြင်ထားသောရလဒ် ရှိမည်။ မပြီးသေးသော job ကို အလိုအလျောက် resume မလုပ်သေးပါ။ ဖိုင်များကို လိုအပ်လျှင် backup လုပ်ပြီး မသုံးတော့သော job folder ကို app ပိတ်ထားချိန် ရှင်းနိုင်သည်။
-
-### English quick start
-
-Run INSTALL_REQUIREMENTS.bat, then RUN.bat → Song Translator. Choose a local audio/video file, source language and multilingual Whisper model. Select an installed local Ollama model using Refresh (no automatic Ollama pulls), or Gemini with an API key from the Recap .env. Choose a translation mode and Start. Listen to the original audio, review each timestamped line, apply edits, then export Myanmar and original TXT/SRT. Optional CPU vocal separation is installed separately by INSTALL_SONG_EXTRAS.bat. ASR and translations are estimates; review them before use. No audio generation or online song retrieval.
 
 ---
 
@@ -499,4 +465,3 @@ Smart Sync runs a bounded producer/consumer pipeline: the producer creates narra
 ### Notes
 Edge TTS is a Microsoft online service and Gemini is a Google API — follow their terms. You are
 responsible for the rights to the videos you process.
-

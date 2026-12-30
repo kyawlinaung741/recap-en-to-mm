@@ -275,6 +275,7 @@ class SongTranslatorTab(ttk.Frame):
         table_tools.grid(row=2, column=0, sticky="ew", pady=(5, 0))
         self.line_hint = ttk.Label(table_tools, text="Double-click a lyric to edit", style="Song.Muted.TLabel")
         self.line_hint.pack(side="left", fill="x", expand=True)
+        button(table_tools, "Video review", self._video_review).pack(side="right", padx=4)
         self.edit_btn = button(table_tools, "Edit selected line", self._edit_selected, state="disabled")
         self.edit_btn.pack(side="right")
 
@@ -956,18 +957,31 @@ class SongTranslatorTab(ttk.Frame):
             except OSError as exc:
                 messagebox.showerror("Export failed", str(exc))
 
+    def _video_review(self):
+        from song_video_review import open_review
+        source = Path(self.source.get())
+        if not source.is_file():
+            messagebox.showinfo("Video review", "Choose a video first.", parent=self)
+            return
+        open_review(self, source)
+
     def _export_mp4(self, path):
         rows = [dict(row) for row in self.rows if row["translation"].strip()]
         if not rows:
             messagebox.showerror("Export MP4", "There are no Myanmar subtitles to export.")
             return
         ffmpeg, source = self.tool("ffmpeg"), self.source.get()
+        layout = getattr(self, "video_review_layout", {}).get(str(Path(source).resolve()))
         self.export_video.configure(state="disabled")
         self.status.set("Exporting subtitled MP4…")
 
         def run():
             try:
-                export_subtitled_mp4(ffmpeg, source, path, rows)
+                if layout:
+                    from song_video_review import export_reviewed_video
+                    export_reviewed_video(ffmpeg, self.tool("ffprobe"), source, path, rows, layout)
+                else:
+                    export_subtitled_mp4(ffmpeg, source, path, rows)
                 message = f"Exported {path.name}"
             except (OSError, ValueError, RuntimeError) as exc:
                 message = f"MP4 export failed: {exc}"

@@ -169,6 +169,8 @@ def apply_translation(rows, response):
 
 class Translator:
     def __init__(self, config):
+        self.instructions = str(config.get("custom_prompt") or "")[:4000]
+        self.temperature = max(0., min(1., float(config.get("temperature", .1))))
         self.engine = config["engine"]
         self.model = config["model"].strip()
         if not self.model:
@@ -203,15 +205,18 @@ class Translator:
             raise ValueError("Unknown translation engine.")
 
     def ask(self, prompt):
+        # Instructions are only used for translation, keeping analysis and JSON contracts stable.
+        if self.instructions and prompt.startswith("Translate each user-supplied lyric"):
+            prompt += "\nAdditional style preferences (preserve the required JSON format and source meaning): " + self.instructions
         if self.engine == "Ollama":
             reply = self.session.post(self.base + "/api/chat", json={
                 "model": self.model, "messages": [{"role": "user", "content": prompt}],
                 "stream": False, "format": "json", "keep_alive": 0,
-                "options": {"temperature": .1, "num_ctx": 4096}}, timeout=(10, 180))
+                "options": {"temperature": self.temperature, "num_ctx": 4096}}, timeout=(10, 180))
             reply.raise_for_status()
             return parse_json(reply.json()["message"]["content"])
         response = self.client.models.generate_content(model=self.model, contents=prompt,
-            config=self.types.GenerateContentConfig(temperature=.1, response_mime_type="application/json"))
+            config=self.types.GenerateContentConfig(temperature=self.temperature, response_mime_type="application/json"))
         return parse_json(response.text)
 
 

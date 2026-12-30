@@ -17,8 +17,7 @@ import splitter as sp
 from core import OUTPUT_RATIOS, QUALITY_LABELS, output_canvas, probe_video_size, video_quality
 from preview_tools import extract_preview_frame, probe_duration as preview_probe_duration
 
-BG, PANEL, FIELD, BORDER = "#0d0f14", "#151922", "#0a0c10", "#303744"
-FG, MUTED, SUCCESS = "#e7eaf0", "#9da7b6", "#55d187"
+from ui_theme import BG, PANEL, FIELD, BORDER, FG, MUTED, SUCCESS, ACCENT
 RATIOS = ("Original",) + tuple(r for r in OUTPUT_RATIOS if r != "Original")
 FILL_LABELS = {"blur": "Blur background", "black": "Black bars", "crop": "Crop to fill"}
 VIDEO_TYPES = [("Video", "*.mp4 *.mkv *.mov *.webm *.avi"), ("All", "*.*")]
@@ -147,7 +146,7 @@ class SplitterTab(ttk.Frame):
         files = ttk.Frame(box)
         files.grid(row=1, column=0, sticky="ew", pady=(4, 2))
         files.columnconfigure(0, weight=1)
-        self.file_list = tk.Listbox(files, height=6, bg=FIELD, fg=FG, selectbackground="#274d8b",
+        self.file_list = tk.Listbox(files, height=6, bg=FIELD, fg=FG, selectbackground=ACCENT, selectforeground="white",
                                     highlightthickness=1, highlightbackground=BORDER, relief="flat",
                                     activestyle="none", exportselection=False)
         self.file_list.grid(row=0, column=0, sticky="ew")
@@ -266,7 +265,7 @@ class SplitterTab(ttk.Frame):
         log_frame.grid(row=0, column=1, sticky="nsew")
         log_frame.columnconfigure(0, weight=1)
         log_frame.rowconfigure(0, weight=1)
-        self.logbox = tk.Text(log_frame, height=8, width=40, wrap="word", bg="#080a0e", fg="#d9dee8",
+        self.logbox = tk.Text(log_frame, height=8, width=40, wrap="word", bg=FIELD, fg=FG,
                               relief="flat", borderwidth=0, padx=6, pady=6, font=("Consolas", 9),
                               insertbackground=FG)
         self.logbox.grid(row=0, column=0, sticky="nsew")

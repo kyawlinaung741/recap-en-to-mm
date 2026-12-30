@@ -215,7 +215,7 @@ class NarrationEditor(tk.Toplevel):
                   style="Muted.TLabel").pack(side="left", padx=(12, 0))
 
         self.problem_var = tk.StringVar()
-        self.problem_label = tk.Label(self, textvariable=self.problem_var, bg=self.bg, fg="#ff8c8c",
+        self.problem_label = tk.Label(self, textvariable=self.problem_var, bg=self.bg, fg="#b42336",
                                       anchor="w", justify="left", font=("Segoe UI", 10))
         self.problem_label.pack(side="bottom", fill="x", padx=10, pady=(6, 0))
 
@@ -296,7 +296,7 @@ class NarrationEditor(tk.Toplevel):
     def _refresh_problems(self) -> None:
         problems = narration_problems(self._current_text())
         self.problem_var.set(("⚠️ " + " · ".join(problems)) if problems else "✅ No English words / script problems found")
-        self.problem_label.configure(fg="#ff8c8c" if problems else "#7ddc9a")
+        self.problem_label.configure(fg="#b42336" if problems else "#20734b")
 
     def _go(self) -> None:
         try:

@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from song_translator_worker import EVENT, MODES, export_srt, export_text, srt_time, write_json
 
-BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER = "#0d1118", "#141b25", "#0b111a", "#e7eaf0", "#a6b1c0", "#4185ee", "#303d4d"
+from ui_theme import BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER, SUCCESS, DANGER
 LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese": "ja",
              "Korean": "ko", "Thai": "th", "Hindi": "hi", "Spanish": "es", "French": "fr",
              "Vietnamese": "vi", "Myanmar": "my", "Indonesian": "id", "Russian": "ru"}
@@ -46,6 +46,8 @@ class SongTranslatorTab(ttk.Frame):
         self.ollama_model = tk.StringVar(value=saved.get("ollama_model", "qwen3-local:8b"))
         self.gemini_model = tk.StringVar(value=saved.get("gemini_model", cfg.get("gemini_text_model", "gemini-4-hydrogen")))
         self.mode = tk.StringVar(value=saved.get("mode", "Natural + Poetic"))
+        self.custom_prompt = str(saved.get("custom_prompt") or "")
+        self.temperature = float(saved.get("temperature", 0.1))
         self.separate = tk.BooleanVar(value=saved.get("separate", False))
         self.status = tk.StringVar(value="Select a local audio or video file")
         self.percent = tk.DoubleVar()
@@ -80,29 +82,29 @@ class SongTranslatorTab(ttk.Frame):
                   foreground=[("readonly", FG), ("disabled", MUTED)],
                   bordercolor=[("focus", ACCENT)])
         for orientation in ("Vertical", "Horizontal"):
-            style.configure(f"Song.{orientation}.TScrollbar", background="#283849", troughcolor=FIELD,
+            style.configure(f"Song.{orientation}.TScrollbar", background=BORDER, troughcolor=FIELD,
                             arrowcolor=MUTED, bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
-            style.map(f"Song.{orientation}.TScrollbar", background=[("active", "#40546b")])
+            style.map(f"Song.{orientation}.TScrollbar", background=[("active", BORDER)])
         style.configure("Song.TCombobox", fieldbackground=FIELD, foreground=FG, background=PANEL,
                         arrowcolor=FG, padding=5, bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
         style.map("Song.TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", FG)],
                   selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", FG)])
-        style.configure("Song.TButton", background="#364354", foreground=FG, padding=(10, 7),
-                        bordercolor="#435061", lightcolor="#435061", darkcolor="#435061", font=("Segoe UI", 11))
-        style.map("Song.TButton", background=[("disabled", "#26303c"), ("active", "#46566b")],
+        style.configure("Song.TButton", background=FIELD, foreground=FG, padding=(10, 7),
+                        bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER, font=("Segoe UI", 11))
+        style.map("Song.TButton", background=[("disabled", FIELD), ("active", BORDER)],
                   foreground=[("disabled", MUTED)])
         style.configure("Song.Start.TButton", background=ACCENT, foreground="#ffffff",
                         font=("Segoe UI Semibold", 12), padding=(8, 10), bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT)
-        style.map("Song.Start.TButton", background=[("disabled", "#33445f"), ("active", "#649bff")])
+        style.map("Song.Start.TButton", background=[("disabled", BORDER), ("active", ACCENT)])
         style.configure("Song.TRadiobutton", background=PANEL, foreground=FG, font=("Segoe UI", 11))
         style.configure("Song.TCheckbutton", background=PANEL, foreground=FG, font=("Segoe UI", 11))
         style.map("Song.TCheckbutton", background=[("active", PANEL)], indicatorcolor=[("selected", ACCENT), ("!selected", FIELD)])
         style.map("Song.TRadiobutton", background=[("active", PANEL)], indicatorcolor=[("selected", ACCENT), ("!selected", FIELD)])
         style.configure("Song.Treeview", background=FIELD, fieldbackground=PANEL, foreground=FG,
                         rowheight=43, font=("Myanmar Text", 11), bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
-        style.configure("Song.Treeview.Heading", background="#222e3b", foreground=FG,
+        style.configure("Song.Treeview.Heading", background=BG, foreground=FG,
                         font=("Segoe UI Semibold", 11), padding=(7, 8), relief="flat", bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
-        style.map("Song.Treeview", background=[("selected", "#25436a")], foreground=[("selected", FG)])
+        style.map("Song.Treeview", background=[("selected", ACCENT)], foreground=[("selected", "#ffffff")])
 
         def panel(parent, **kwargs):
             return tk.Frame(parent, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, **kwargs)
@@ -201,8 +203,10 @@ class SongTranslatorTab(ttk.Frame):
         self.refresh_models = track(button(settings, "Refresh Ollama models", self._refresh_models))
         self.refresh_models.grid(row=6, column=1, sticky="ew", pady=(0, 5))
         setting(7, "Style:", combo(settings, self.mode, MODES, 13))
-        label(settings, "✓  Preserve meaning & imagery", foreground="#9cc1ff").grid(
+        label(settings, "✓  Preserve meaning & imagery", foreground=ACCENT).grid(
             row=8, column=0, columnspan=2, sticky="w", pady=(8, 5))
+        self.translation_options = track(button(settings, "Translation options…", self._translation_options))
+        self.translation_options.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(8, 4))
         self._engine_changed()
 
         self.start_btn = ttk.Button(left, text="START TRANSLATION", style="Song.Start.TButton", command=self._start)
@@ -218,9 +222,9 @@ class SongTranslatorTab(ttk.Frame):
         self.pause_icon = tk.PhotoImage(master=self, width=22, height=22)
         for y in range(3, 19):
             width = 1 + min(y - 3, 18 - y) * 2
-            self.play_icon.put("#e7eaf0", to=(5, y, 5 + width, y + 1))
+            self.play_icon.put(FG, to=(5, y, 5 + width, y + 1))
         for x in (5, 13):
-            self.pause_icon.put("#e7eaf0", to=(x, 3, x + 4, 19))
+            self.pause_icon.put(FG, to=(x, 3, x + 4, 19))
         self.play_button = ttk.Button(player, image=self.play_icon, command=self._toggle_play,
                                       style="Song.TButton", state="disabled", takefocus=True)
         self.play_button.grid(row=0, column=0, rowspan=2, sticky="ns", padx=(0, 9))
@@ -242,8 +246,8 @@ class SongTranslatorTab(ttk.Frame):
         table_box.columnconfigure(0, weight=1)
         self.table = ttk.Treeview(table_box, columns=("number", "time", "original", "translation"),
                                   show="headings", selectmode="browse", style="Song.Treeview")
-        self.table.tag_configure("flag", foreground="#ffc586", background="#20212a")
-        self.table.tag_configure("alternate", background="#111923")
+        self.table.tag_configure("flag", foreground=FG, background=BG)
+        self.table.tag_configure("alternate", background=BG)
         for key, text, width, minwidth in (("number", "#", 40, 32), ("time", "Time", 124, 96),
                                           ("original", "Original lyrics", 205, 125),
                                           ("translation", "Myanmar translation", 235, 135)):
@@ -318,6 +322,55 @@ class SongTranslatorTab(ttk.Frame):
         footer.bind("<Configure>", place_footer)
         self.percent.trace_add("write", lambda *_: self._draw_stages())
 
+    def _translation_options(self):
+        if self.busy:
+            return
+        window = tk.Toplevel(self)
+        window.title("Translation options")
+        window.configure(bg=PANEL)
+        window.transient(self.winfo_toplevel())
+        window.geometry("570x410")
+        window.minsize(420, 320)
+        body = ttk.Frame(window, padding=16)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(3, weight=1)
+        ttk.Label(body, text="Custom translation instructions", font=("Segoe UI Semibold", 14)).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        ttk.Label(body, text="Style").grid(row=1, column=0, sticky="w", padx=(0, 8))
+        mode = tk.StringVar(value=self.mode.get())
+        ttk.Combobox(body, textvariable=mode, values=MODES, state="readonly").grid(row=1, column=1, sticky="ew")
+        ttk.Label(body, text="Instructions").grid(row=2, column=0, sticky="w", pady=(10, 4))
+        prompt = tk.Text(body, wrap="word", bg=FIELD, fg=FG, insertbackground=FG, height=6,
+                         relief="flat", padx=8, pady=8, font=("Myanmar Text", 11))
+        prompt.grid(row=3, column=0, columnspan=2, sticky="nsew")
+        prompt.insert("1.0", self.custom_prompt)
+        ttk.Label(body, text="Optional. Example: use natural spoken Burmese; preserve imagery.",
+                  style="Muted.TLabel", wraplength=490).grid(row=4, column=0, columnspan=2, sticky="w", pady=6)
+        ttk.Label(body, text="Temperature (Ollama / Gemini)").grid(row=5, column=0, sticky="w")
+        temp = tk.StringVar(value=str(self.temperature))
+        ttk.Spinbox(body, from_=0, to=1, increment=0.1, textvariable=temp, width=7).grid(row=5, column=1, sticky="w")
+        actions = ttk.Frame(body)
+        actions.grid(row=6, column=0, columnspan=2, sticky="e", pady=(10, 0))
+        def save_options():
+            try:
+                value = float(temp.get())
+                if not 0 <= value <= 1:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Translation options", "Temperature must be between 0 and 1.", parent=window)
+                return
+            self.mode.set(mode.get())
+            self.custom_prompt = prompt.get("1.0", "end-1c").strip()
+            self.temperature = value
+            saved = self.cfg.setdefault("song_translator", {})
+            saved.update(mode=self.mode.get(), custom_prompt=self.custom_prompt, temperature=value)
+            self.save()
+            window.destroy()
+        ttk.Button(actions, text="Cancel", command=window.destroy).pack(side="right")
+        ttk.Button(actions, text="Save", style="Accent.TButton", command=save_options).pack(side="right", padx=8)
+        window.grab_set()
+
     def _engine_changed(self):
         gemini = self.engine.get() == "Gemini"
         self.model_entry.configure(textvariable=self.gemini_model if gemini else self.ollama_model, values=())
@@ -368,7 +421,7 @@ class SongTranslatorTab(ttk.Frame):
             w.configure(state="disabled" if running or not self.rows else "normal")
         self.edit_btn.configure(state="disabled" if running or self.selected_id is None else "normal")
         self.refresh_models.configure(state="disabled" if running or self.engine.get() == "Gemini" else "normal")
-        self.status_label.configure(foreground="#69d47c" if self.run_state == "ready" else "#ffb86b" if self.run_state == "error" else MUTED)
+        self.status_label.configure(foreground=SUCCESS if self.run_state == "ready" else DANGER if self.run_state == "error" else MUTED)
         self._draw_stages()
 
     def _start(self):
@@ -398,8 +451,9 @@ class SongTranslatorTab(ttk.Frame):
         config = {"source": str(source.resolve()), "folder": str(self.folder), "ffmpeg": self.tool("ffmpeg"),
                   "language": LANGUAGES.get(self.language.get(), "auto"), "whisper": self.whisper.get(),
                   "device": self.device.get(), "engine": self.engine.get(), "model": model,
-                  "env_path": self.env_path(), "mode": self.mode.get(), "separate": self.separate.get()}
-        self.cfg["song_translator"] = {**{k: getattr(self, k).get() for k in
+                  "env_path": self.env_path(), "mode": self.mode.get(), "separate": self.separate.get(),
+                  "custom_prompt": self.custom_prompt, "temperature": self.temperature}
+        self.cfg["song_translator"] = {"custom_prompt": self.custom_prompt, "temperature": self.temperature, **{k: getattr(self, k).get() for k in
             ("language", "whisper", "device", "engine", "ollama_model", "gemini_model", "mode", "separate", "output_folder")}}
         self.save()
         config_file = self.folder / "settings.json"
@@ -629,7 +683,7 @@ class SongTranslatorTab(ttk.Frame):
             x = i * step + 13
             done = self.run_state != "idle" and i < active
             current = self.run_state in ("running", "ready") and i == active
-            color = ACCENT if done or current else "#445161"
+            color = ACCENT if done or current else BORDER
             canvas.create_oval(x-10, 4, x+10, 24, outline=color, width=2, fill=ACCENT if done else PANEL)
             if done:
                 canvas.create_text(x, 14, text="✓", fill="#ffffff", font=("Segoe UI Semibold", 10))
@@ -637,7 +691,7 @@ class SongTranslatorTab(ttk.Frame):
                                font=("Segoe UI", 9 if w < 900 else 10))
             if i < len(labels)-1 and step > 125:
                 canvas.create_text((i+1)*step-9, 14, text="→", fill=MUTED, anchor="e")
-        canvas.create_line(2, h-4, w-2, h-4, fill="#303d4d", width=3)
+        canvas.create_line(2, h-4, w-2, h-4, fill=BORDER, width=3)
         if p > 0:
             canvas.create_line(2, h-4, max(2, (w-4)*min(p, 100)/100), h-4, fill=ACCENT, width=3)
 
@@ -705,17 +759,17 @@ class SongTranslatorTab(ttk.Frame):
             for i, peak in enumerate(self.peaks):
                 x = (i+.5)*w/max(1, len(self.peaks))
                 a = max(1, peak*h*.43)
-                self.canvas.create_line(x, h/2-a, x, h/2+a, fill=ACCENT if x <= ratio*w else "#537db6", width=2)
+                self.canvas.create_line(x, h/2-a, x, h/2+a, fill=ACCENT if x <= ratio*w else "#8fa4d5", width=2)
         else:
             self.canvas.create_text(w/2, h/2, text="Waveform appears after audio is prepared", fill=MUTED,
                                     font=("Segoe UI", 9))
         sw, sh = max(1, self.seekbar.winfo_width()), max(1, self.seekbar.winfo_height())
         self.seekbar.delete("all")
-        self.seekbar.create_line(6, sh/2, sw-6, sh/2, fill="#445061", width=5, capstyle="round")
+        self.seekbar.create_line(6, sh/2, sw-6, sh/2, fill=BORDER, width=5, capstyle="round")
         thumb = 6 + max(0, sw-12)*ratio
         if self.duration:
             self.seekbar.create_line(6, sh/2, thumb, sh/2, fill=ACCENT, width=5, capstyle="round")
-            self.seekbar.create_oval(thumb-5, sh/2-5, thumb+5, sh/2+5, fill="#e4edff", outline="")
+            self.seekbar.create_oval(thumb-5, sh/2-5, thumb+5, sh/2+5, fill=ACCENT, outline="")
         self.clock.configure(text=f"{self._short_clock(pos)} / {self._short_clock(self.duration)}")
         self.play_button.configure(image=self.pause_icon if self.play_started is not None else self.play_icon)
 

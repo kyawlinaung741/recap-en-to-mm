@@ -35,16 +35,7 @@ JOBS_DIR.mkdir(parents=True, exist_ok=True)
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 EVENT_PREFIX = "@@VRS_EVENT@@"
 
-BG = "#0d0f14"
-PANEL = "#151922"
-FIELD = "#0a0c10"
-BORDER = "#303744"
-FG = "#e7eaf0"
-MUTED = "#9da7b6"
-ACCENT = "#5b8cff"
-ACCENT_HOVER = "#739dff"
-DANGER = "#ff6b6b"
-SUCCESS = "#55d187"
+from ui_theme import BG, PANEL, FIELD, BORDER, FG, MUTED, ACCENT, ACCENT_HOVER, DANGER, SUCCESS, PALETTES, THEME_NAME
 PREVIEW_W = 640
 PREVIEW_H = 360
 
@@ -236,11 +227,11 @@ class App(tk.Tk):
         self._drag_start: tuple[float, float] | None = None
         self._drag_original = None
 
-        self._apply_dark_theme()
+        self._apply_light_theme()
         self._build()
         self.after(150, self._pump)
 
-    def _apply_dark_theme(self) -> None:
+    def _apply_light_theme(self) -> None:
         style = ttk.Style(self)
         try:
             style.theme_use("clam")
@@ -258,20 +249,20 @@ class App(tk.Tk):
         style.map("TEntry", fieldbackground=[("disabled", PANEL)], foreground=[("disabled", MUTED)])
         style.configure("TCombobox", fieldbackground=FIELD, foreground=FG, background=PANEL, arrowcolor=FG, bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
         style.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", FG)], selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", FG)])
-        style.configure("TButton", background="#252b36", foreground=FG, bordercolor=BORDER, padding=(10, 6))
-        style.map("TButton", background=[("active", "#333b49"), ("disabled", PANEL)], foreground=[("disabled", "#657080")])
-        style.configure("Compact.TButton", background="#252b36", foreground=FG, bordercolor=BORDER, padding=(6, 2))
-        style.map("Compact.TButton", background=[("active", "#333b49"), ("disabled", PANEL)], foreground=[("disabled", "#657080")])
+        style.configure("TButton", background=FIELD, foreground=FG, bordercolor=BORDER, padding=(10, 6))
+        style.map("TButton", background=[("active", BORDER), ("disabled", PANEL)], foreground=[("disabled", MUTED)])
+        style.configure("Compact.TButton", background=FIELD, foreground=FG, bordercolor=BORDER, padding=(6, 2))
+        style.map("Compact.TButton", background=[("active", BORDER), ("disabled", PANEL)], foreground=[("disabled", MUTED)])
         style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT, padding=(12, 7), font=("Segoe UI Semibold", 10))
-        style.map("Accent.TButton", background=[("active", ACCENT_HOVER), ("disabled", "#33445f")], foreground=[("disabled", "#8892a0")])
-        style.configure("Danger.TButton", background="#4a252a", foreground="#ffd9dc", bordercolor="#6a3038", padding=(10, 6))
-        style.map("Danger.TButton", background=[("active", "#653039")])
+        style.map("Accent.TButton", background=[("active", ACCENT_HOVER), ("disabled", BORDER)], foreground=[("disabled", MUTED)])
+        style.configure("Danger.TButton", background="#fce8eb", foreground="#9d1b30", bordercolor="#efbdc5", padding=(10, 6))
+        style.map("Danger.TButton", background=[("active", "#f8d5dc")])
         style.configure("TCheckbutton", background=BG, foreground=FG)
         style.map("TCheckbutton", background=[("active", BG)], foreground=[("active", FG)])
         style.configure("Horizontal.TProgressbar", troughcolor=FIELD, background=ACCENT, bordercolor=FIELD, lightcolor=ACCENT, darkcolor=ACCENT)
         style.configure("TNotebook", background=BG, borderwidth=0)
         style.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(14, 5), bordercolor=BORDER)
-        style.map("TNotebook.Tab", background=[("selected", "#252b36")], foreground=[("selected", FG)])
+        style.map("TNotebook.Tab", background=[("selected", FIELD)], foreground=[("selected", FG)])
         style.configure("Tools.TNotebook.Tab", font=("Segoe UI Semibold", 11), padding=(22, 7))
         self.option_add("*TCombobox*Listbox.background", FIELD)
         self.option_add("*TCombobox*Listbox.foreground", FG)
@@ -283,6 +274,13 @@ class App(tk.Tk):
         # (Settings+Logs | Preview | Tools). The preview follows its pane size and always
         # shows the whole 16:9 frame; the long settings list scrolls inside its own pane.
         # Tools as tabs (2026-10-17): Recap, Splitter; more tools get their own tab.
+        # A persistent header makes the three tools easy to switch between.
+        nav = tk.Frame(self, bg=PANEL, padx=16, pady=9)
+        nav.pack(fill="x")
+        tk.Label(nav, text="R", bg=ACCENT, fg="white", font=("Segoe UI Semibold", 13),
+                 padx=8, pady=3).pack(side="left", padx=(0, 10))
+        tk.Label(nav, text="Recap → Myanmar", bg=PANEL, fg=FG,
+                 font=("Segoe UI Semibold", 15)).pack(side="left", padx=(0, 28))
         self.tools_tabs = ttk.Notebook(self, style="Tools.TNotebook")
         self.tools_tabs.pack(fill="both", expand=True)
         recap_tab = ttk.Frame(self.tools_tabs)
@@ -297,13 +295,45 @@ class App(tk.Tk):
                                          can_start=lambda: not ((self.worker and self.worker.is_alive()) or
                                                                (self.splitter_tab.worker and self.splitter_tab.worker.is_alive())))
         self.tools_tabs.add(self.song_tab, text="Song Translator")
-        # Match Song Translator's blue selected tab without altering other tools' layouts.
-        def song_tab_style(_event=None):
-            selected = self.tools_tabs.select() == str(self.song_tab)
-            ttk.Style(self).map("Tools.TNotebook.Tab",
-                               background=[("selected", "#4185ee" if selected else "#252b36")],
-                               foreground=[("selected", "#ffffff" if selected else FG)])
-        self.tools_tabs.bind("<<NotebookTabChanged>>", song_tab_style, add="+")
+        # Hide native tabs and use the header as the accessible tool selector.
+        style = ttk.Style(self)
+        style.layout("Tools.TNotebook.Tab", [])
+        style.configure("Nav.TButton", background=FIELD, foreground=MUTED, padding=(16, 6),
+                        bordercolor=FIELD, lightcolor=FIELD, darkcolor=FIELD)
+        style.map("Nav.TButton", background=[("active", BORDER)])
+        nav_buttons = []
+        for title, tab in (("Recap", recap_tab), ("Splitter", self.splitter_tab), ("Song Translator", self.song_tab)):
+            btn = ttk.Button(nav, text=title, style="Nav.TButton",
+                             command=lambda page=tab: self.tools_tabs.select(page))
+            btn.pack(side="left", padx=(0, 7))
+            nav_buttons.append((btn, tab))
+
+        def update_nav(_event=None):
+            selected = self.tools_tabs.select()
+            for btn, tab in nav_buttons:
+                btn.configure(style="Accent.TButton" if selected == str(tab) else "Nav.TButton")
+        theme_button = ttk.Menubutton(nav, text="Appearance ▾")
+        theme_button.pack(side="right")
+        theme_menu = tk.Menu(theme_button, tearoff=False, bg=PANEL, fg=FG,
+                             activebackground=ACCENT, activeforeground="white")
+        theme_choice = tk.StringVar(value=THEME_NAME)
+        def choose_theme():
+            previous = self.cfg.get("ui_theme", THEME_NAME)
+            self.cfg["ui_theme"] = theme_choice.get()
+            try:
+                save_config(self.cfg)
+            except OSError as exc:
+                self.cfg["ui_theme"] = previous
+                theme_choice.set(previous)
+                messagebox.showerror("Appearance", str(exc), parent=self)
+                return
+            if theme_choice.get() != THEME_NAME:
+                messagebox.showinfo("Appearance", "Theme saved. Restart the app to apply it to all tabs.", parent=self)
+        for name in PALETTES:
+            theme_menu.add_radiobutton(label=name, variable=theme_choice, value=name, command=choose_theme)
+        theme_button.configure(menu=theme_menu)
+        self.tools_tabs.bind("<<NotebookTabChanged>>", update_nav, add="+")
+        self.after_idle(update_nav)
         if self.cfg.get("last_tool_tab") == "splitter":
             self.tools_tabs.select(self.splitter_tab)
         elif self.cfg.get("last_tool_tab") == "song":
@@ -822,8 +852,8 @@ class App(tk.Tk):
         frame.rowconfigure(0, weight=1)
         frame.columnconfigure(0, weight=1)
         box = tk.Text(
-            frame, wrap="word", width=36, height=12, bg="#080a0e", fg="#d9dee8",
-            insertbackground=FG, selectbackground="#274d8b", selectforeground="#ffffff",
+            frame, wrap="word", width=36, height=12, bg=FIELD, fg=FG,
+            insertbackground=FG, selectbackground=ACCENT, selectforeground="#ffffff",
             relief="flat", borderwidth=0, padx=8, pady=8, font=("Consolas", 9),
         )
         box.grid(row=0, column=0, sticky="nsew")

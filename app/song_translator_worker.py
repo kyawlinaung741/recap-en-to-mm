@@ -14,8 +14,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 EVENT = "@@SONG_EVENT@@"
-MODES = ("Literal", "Natural", "Poetic", "Natural + Poetic")
+MODES = ("Literal", "Natural", "Poetic", "Natural + Poetic", "Natural, singable")
 MODE_INSTRUCTIONS = {
+    "Natural, singable": "Use natural, concise Burmese with a lyrical flow. Preserve the meaning; do not force rhyme or claim exact melody alignment.",
     "Literal": "Stay as close to the source meaning as readable Myanmar permits.",
     "Natural": "Use natural, idiomatic Myanmar while retaining every source idea.",
     "Poetic": "Preserve imagery and emotion with poetic Myanmar; do not invent new ideas.",
@@ -40,6 +41,22 @@ def srt_time(value):
     minutes, ms = divmod(ms, 60000)
     seconds, ms = divmod(ms, 1000)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d},{ms:03d}"
+
+
+def parse_time(text):
+    """Parse mm:ss.mmm or hh:mm:ss,mmm for an editable subtitle timestamp."""
+    parts = text.strip().replace(",", ".").split(":")
+    if len(parts) not in (2, 3):
+        raise ValueError("Use mm:ss.mmm or hh:mm:ss.mmm.")
+    try:
+        hours = int(parts[0]) if len(parts) == 3 else 0
+        minutes = int(parts[-2])
+        seconds = float(parts[-1])
+    except ValueError as exc:
+        raise ValueError("Invalid timestamp.") from exc
+    if hours < 0 or minutes < 0 or minutes >= 60 and len(parts) == 3 or not 0 <= seconds < 60:
+        raise ValueError("Invalid timestamp.")
+    return hours * 3600 + minutes * 60 + seconds
 
 
 def export_text(rows, field="translation"):
@@ -158,8 +175,14 @@ def apply_translation(rows, response):
         translations[entry["id"]] = (value.strip(), entry.get("uncertain") is True)
     if set(translations) != expected:
         raise ValueError("AI omitted line IDs.")
+    romanizations = {entry["id"]: entry.get("romanization", "") for entry in response["lines"]}
     for row in rows:
         value, uncertain = translations[row["id"]]
+        roman = romanizations.get(row["id"])
+        if isinstance(roman, str) and roman.strip():
+            row["romanization"] = roman.strip()
+        else:
+            row.pop("romanization", None)
         row["translation"] = value
         if uncertain:
             row["flags"].append("AI uncertain")
@@ -170,6 +193,8 @@ def apply_translation(rows, response):
 class Translator:
     def __init__(self, config):
         self.instructions = str(config.get("custom_prompt") or "")[:4000]
+        self.keep_names = bool(config.get("keep_names", False))
+        self.romanize = bool(config.get("romanize", False))
         self.temperature = max(0., min(1., float(config.get("temperature", .1))))
         self.engine = config["engine"]
         self.model = config["model"].strip()
@@ -206,8 +231,13 @@ class Translator:
 
     def ask(self, prompt):
         # Instructions are only used for translation, keeping analysis and JSON contracts stable.
-        if self.instructions and prompt.startswith("Translate each user-supplied lyric"):
-            prompt += "\nAdditional style preferences (preserve the required JSON format and source meaning): " + self.instructions
+        if prompt.startswith("Translate each user-supplied lyric"):
+            if self.instructions:
+                prompt += "\nAdditional style preferences (preserve the required JSON format and source meaning): " + self.instructions
+            if self.keep_names:
+                prompt += "\nKeep artist and place names in their original script."
+            if self.romanize:
+                prompt += '\nFor each line also return a "romanization" string with a Latin-script reading of the Myanmar translation.'
         if self.engine == "Ollama":
             reply = self.session.post(self.base + "/api/chat", json={
                 "model": self.model, "messages": [{"role": "user", "content": prompt}],

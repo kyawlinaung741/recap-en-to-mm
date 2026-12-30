@@ -108,3 +108,20 @@ class SongTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EditableTimeTests(unittest.TestCase):
+    def test_parse_time(self):
+        self.assertAlmostEqual(song.parse_time("00:41.200"), 41.2)
+        self.assertAlmostEqual(song.parse_time("01:02:03,500"), 3723.5)
+        for invalid in ("", "00:61", "-1:02", "01:99:00", "NaN:00"):
+            with self.assertRaises(ValueError):
+                song.parse_time(invalid)
+
+    def test_optional_romanization(self):
+        data = rows()
+        song.apply_translation(data, {"lines": [
+            {"id": 1, "translation": "မင်္ဂလာပါ", "romanization": "mingalaba"},
+            {"id": 2, "translation": "စာ"}]})
+        self.assertEqual(data[0]["romanization"], "mingalaba")
+        self.assertNotIn("romanization", data[1])

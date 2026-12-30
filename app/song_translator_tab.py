@@ -15,7 +15,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from uuid import uuid4
 
-from song_translator_worker import EVENT, MODES, export_srt, export_text, srt_time, write_json
+from song_translator_worker import EVENT, MODES, export_srt, export_text, srt_time, write_json, parse_time, Translator
 
 from ui_theme import BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER, SUCCESS, DANGER
 LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese": "ja",
@@ -38,6 +38,7 @@ class SongTranslatorTab(ttk.Frame):
         self.review_only = tk.BooleanVar(value=False)
         self.run_state = "idle"
         self.log_lines = []
+        self.installed_models = ()
         self.log_window = self.log_view = self.editor = None
         self.language = tk.StringVar(value=saved.get("language", "Auto-detect"))
         self.whisper = tk.StringVar(value=saved.get("whisper", "medium"))
@@ -47,7 +48,9 @@ class SongTranslatorTab(ttk.Frame):
         self.gemini_model = tk.StringVar(value=saved.get("gemini_model", cfg.get("gemini_text_model", "gemini-4-hydrogen")))
         self.mode = tk.StringVar(value=saved.get("mode", "Natural + Poetic"))
         self.custom_prompt = str(saved.get("custom_prompt") or "")
-        self.temperature = float(saved.get("temperature", 0.1))
+        self.temperature = float(saved.get("temperature", 0.3))
+        self.keep_names = bool(saved.get("keep_names", False))
+        self.romanize = bool(saved.get("romanize", False))
         self.separate = tk.BooleanVar(value=saved.get("separate", False))
         self.status = tk.StringVar(value="Select a local audio or video file")
         self.percent = tk.DoubleVar()
@@ -207,6 +210,10 @@ class SongTranslatorTab(ttk.Frame):
             row=8, column=0, columnspan=2, sticky="w", pady=(8, 5))
         self.translation_options = track(button(settings, "Translation options…", self._translation_options))
         self.translation_options.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(8, 4))
+        track(button(settings, "AI model manager…", self._model_manager)).grid(
+            row=10, column=0, columnspan=2, sticky="ew", pady=(3, 4))
+        track(button(settings, "Advanced audio settings…", self._audio_options)).grid(
+            row=11, column=0, columnspan=2, sticky="ew", pady=(3, 4))
         self._engine_changed()
 
         self.start_btn = ttk.Button(left, text="START TRANSLATION", style="Song.Start.TButton", command=self._start)
@@ -322,6 +329,93 @@ class SongTranslatorTab(ttk.Frame):
         footer.bind("<Configure>", place_footer)
         self.percent.trace_add("write", lambda *_: self._draw_stages())
 
+    def _settings_window(self, title, height):
+        window = tk.Toplevel(self)
+        window.title(title)
+        window.configure(bg=PANEL)
+        window.transient(self.winfo_toplevel())
+        window.geometry(f"490x{height}")
+        window.minsize(400, 240)
+        body = ttk.Frame(window, padding=18)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+        ttk.Label(body, text=title, font=("Segoe UI Semibold", 15)).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 14))
+        return window, body
+
+    def _model_manager(self):
+        if self.busy:
+            return
+        window, body = self._settings_window("AI model manager", 300)
+        engine = tk.StringVar(value=self.engine.get())
+        ollama = tk.StringVar(value=self.ollama_model.get())
+        gemini = tk.StringVar(value=self.gemini_model.get())
+        ttk.Label(body, text="Provider").grid(row=1, column=0, sticky="w", pady=6)
+        provider = ttk.Combobox(body, textvariable=engine, values=("Ollama", "Gemini"), state="readonly")
+        provider.grid(row=1, column=1, sticky="ew", pady=6)
+        ttk.Label(body, text="Model").grid(row=2, column=0, sticky="w", pady=6)
+        model = ttk.Combobox(body)
+        model.grid(row=2, column=1, sticky="ew", pady=6)
+        def sync(*_):
+            model.configure(textvariable=ollama if engine.get() == "Ollama" else gemini,
+                            postcommand=lambda: model.configure(values=self.installed_models)
+                            if engine.get() == "Ollama" else model.configure(values=()))
+            refresh.configure(state="normal" if engine.get() == "Ollama" else "disabled")
+        refresh = ttk.Button(body, text="Refresh installed Ollama models", command=self._refresh_models)
+        refresh.grid(row=3, column=1, sticky="ew", pady=6)
+        ttk.Label(body, text="Refresh reads the local Ollama model list. No model is downloaded.",
+                  wraplength=420).grid(row=4, column=0, columnspan=2, sticky="w", pady=8)
+        actions = ttk.Frame(body)
+        actions.grid(row=5, column=0, columnspan=2, sticky="e", pady=10)
+        def save():
+            self.engine.set(engine.get())
+            self.ollama_model.set(ollama.get().strip())
+            self.gemini_model.set(gemini.get().strip())
+            self._engine_changed()
+            self.cfg.setdefault("song_translator", {}).update(
+                engine=self.engine.get(), ollama_model=self.ollama_model.get(), gemini_model=self.gemini_model.get())
+            self.save()
+            window.destroy()
+        ttk.Button(actions, text="Cancel", command=window.destroy).pack(side="right")
+        ttk.Button(actions, text="Save", style="Accent.TButton", command=save).pack(side="right", padx=8)
+        sync()
+        provider.bind("<<ComboboxSelected>>", sync)
+        window.grab_set()
+
+    def _audio_options(self):
+        if self.busy:
+            return
+        window, body = self._settings_window("Advanced audio settings", 290)
+        whisper = tk.StringVar(value=self.whisper.get())
+        device = tk.StringVar(value=self.device.get())
+        separate = tk.BooleanVar(value=self.separate.get())
+        for row, title, var, choices in (
+            (1, "Whisper model", whisper, ("small", "medium", "large-v3", "turbo")),
+            (2, "Device", device, ("Auto GPU / CPU", "CPU")),
+        ):
+            ttk.Label(body, text=title).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=6)
+            ttk.Combobox(body, textvariable=var, values=choices, state="readonly").grid(
+                row=row, column=1, sticky="ew", pady=6)
+        ttk.Checkbutton(body, text="Separate vocals with Demucs (optional)", variable=separate).grid(
+            row=3, column=0, columnspan=2, sticky="w", pady=8)
+        ttk.Label(body, text="Demucs requires the optional Song Extras installation.",
+                  wraplength=420).grid(row=4, column=0, columnspan=2, sticky="w")
+        actions = ttk.Frame(body)
+        actions.grid(row=5, column=0, columnspan=2, sticky="e", pady=12)
+        def save():
+            self.whisper.set(whisper.get())
+            self.device.set(device.get())
+            self.separate.set(separate.get())
+            self.separation_choice.set("Demucs (optional)" if separate.get() else "Off")
+            self._draw_stages()
+            self.cfg.setdefault("song_translator", {}).update(
+                whisper=whisper.get(), device=device.get(), separate=separate.get())
+            self.save()
+            window.destroy()
+        ttk.Button(actions, text="Cancel", command=window.destroy).pack(side="right")
+        ttk.Button(actions, text="Save", style="Accent.TButton", command=save).pack(side="right", padx=8)
+        window.grab_set()
+
     def _translation_options(self):
         if self.busy:
             return
@@ -329,29 +423,41 @@ class SongTranslatorTab(ttk.Frame):
         window.title("Translation options")
         window.configure(bg=PANEL)
         window.transient(self.winfo_toplevel())
-        window.geometry("570x410")
-        window.minsize(420, 320)
+        window.geometry("620x540")
+        window.minsize(460, 440)
         body = ttk.Frame(window, padding=16)
         body.pack(fill="both", expand=True)
         body.columnconfigure(1, weight=1)
-        body.rowconfigure(3, weight=1)
+        body.rowconfigure(2, weight=1)
         ttk.Label(body, text="Custom translation instructions", font=("Segoe UI Semibold", 14)).grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
-        ttk.Label(body, text="Style").grid(row=1, column=0, sticky="w", padx=(0, 8))
-        mode = tk.StringVar(value=self.mode.get())
-        ttk.Combobox(body, textvariable=mode, values=MODES, state="readonly").grid(row=1, column=1, sticky="ew")
-        ttk.Label(body, text="Instructions").grid(row=2, column=0, sticky="w", pady=(10, 4))
-        prompt = tk.Text(body, wrap="word", bg=FIELD, fg=FG, insertbackground=FG, height=6,
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        ttk.Label(body, text="Custom prompt").grid(row=1, column=0, columnspan=2, sticky="w")
+        prompt = tk.Text(body, wrap="word", bg=FIELD, fg=FG, insertbackground=FG, height=5,
                          relief="flat", padx=8, pady=8, font=("Myanmar Text", 11))
-        prompt.grid(row=3, column=0, columnspan=2, sticky="nsew")
+        prompt.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(4, 8))
         prompt.insert("1.0", self.custom_prompt)
-        ttk.Label(body, text="Optional. Example: use natural spoken Burmese; preserve imagery.",
-                  style="Muted.TLabel", wraplength=490).grid(row=4, column=0, columnspan=2, sticky="w", pady=6)
-        ttk.Label(body, text="Temperature (Ollama / Gemini)").grid(row=5, column=0, sticky="w")
+        ttk.Label(body, text="Style").grid(row=3, column=0, sticky="w")
+        mode = tk.StringVar(value=self.mode.get())
+        ttk.Combobox(body, textvariable=mode, values=MODES, state="readonly").grid(row=3, column=1, sticky="ew")
+        ttk.Label(body, text="Temperature").grid(row=4, column=0, sticky="w", pady=8)
         temp = tk.StringVar(value=str(self.temperature))
-        ttk.Spinbox(body, from_=0, to=1, increment=0.1, textvariable=temp, width=7).grid(row=5, column=1, sticky="w")
+        ttk.Spinbox(body, from_=0, to=1, increment=0.05, textvariable=temp, width=8).grid(row=4, column=1, sticky="w")
+        names = tk.BooleanVar(value=self.keep_names)
+        roman = tk.BooleanVar(value=self.romanize)
+        ttk.Checkbutton(body, text="Keep artist and place names in original script", variable=names).grid(
+            row=5, column=0, columnspan=2, sticky="w", pady=3)
+        ttk.Label(body, text="One translation per source line · timestamps preserved").grid(
+            row=6, column=0, columnspan=2, sticky="w", pady=3)
+        ttk.Checkbutton(body, text="Add romanized pronunciation", variable=roman).grid(
+            row=7, column=0, columnspan=2, sticky="w", pady=3)
         actions = ttk.Frame(body)
-        actions.grid(row=6, column=0, columnspan=2, sticky="e", pady=(10, 0))
+        actions.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        def reset():
+            prompt.delete("1.0", "end")
+            mode.set("Natural + Poetic")
+            temp.set("0.30")
+            names.set(False)
+            roman.set(False)
         def save_options():
             try:
                 value = float(temp.get())
@@ -363,12 +469,15 @@ class SongTranslatorTab(ttk.Frame):
             self.mode.set(mode.get())
             self.custom_prompt = prompt.get("1.0", "end-1c").strip()
             self.temperature = value
+            self.keep_names, self.romanize = names.get(), roman.get()
             saved = self.cfg.setdefault("song_translator", {})
-            saved.update(mode=self.mode.get(), custom_prompt=self.custom_prompt, temperature=value)
+            saved.update(mode=self.mode.get(), custom_prompt=self.custom_prompt, temperature=value,
+                         keep_names=self.keep_names, romanize=self.romanize)
             self.save()
             window.destroy()
+        ttk.Button(actions, text="Reset defaults", command=reset).pack(side="left")
         ttk.Button(actions, text="Cancel", command=window.destroy).pack(side="right")
-        ttk.Button(actions, text="Save", style="Accent.TButton", command=save_options).pack(side="right", padx=8)
+        ttk.Button(actions, text="Apply", style="Accent.TButton", command=save_options).pack(side="right", padx=8)
         window.grab_set()
 
     def _engine_changed(self):
@@ -404,11 +513,11 @@ class SongTranslatorTab(ttk.Frame):
             self.save()
 
     def _log(self, text):
-        self.log_lines.append(str(text))
+        self.log_lines.append(f"[{time.strftime('%H:%M:%S')}] {text}")
         self.log_lines = self.log_lines[-2000:]
         if self.log_view is not None and self.log_view.winfo_exists():
             self.log_view.configure(state="normal")
-            self.log_view.insert("end", str(text) + "\n")
+            self.log_view.insert("end", self.log_lines[-1] + "\n")
             self.log_view.see("end")
             self.log_view.configure(state="disabled")
 
@@ -452,8 +561,10 @@ class SongTranslatorTab(ttk.Frame):
                   "language": LANGUAGES.get(self.language.get(), "auto"), "whisper": self.whisper.get(),
                   "device": self.device.get(), "engine": self.engine.get(), "model": model,
                   "env_path": self.env_path(), "mode": self.mode.get(), "separate": self.separate.get(),
-                  "custom_prompt": self.custom_prompt, "temperature": self.temperature}
-        self.cfg["song_translator"] = {"custom_prompt": self.custom_prompt, "temperature": self.temperature, **{k: getattr(self, k).get() for k in
+                  "custom_prompt": self.custom_prompt, "temperature": self.temperature,
+                  "keep_names": self.keep_names, "romanize": self.romanize}
+        self.cfg["song_translator"] = {"custom_prompt": self.custom_prompt, "temperature": self.temperature,
+            "keep_names": self.keep_names, "romanize": self.romanize, **{k: getattr(self, k).get() for k in
             ("language", "whisper", "device", "engine", "ollama_model", "gemini_model", "mode", "separate", "output_folder")}}
         self.save()
         config_file = self.folder / "settings.json"
@@ -530,6 +641,7 @@ class SongTranslatorTab(ttk.Frame):
                 if kind != "log":
                     self.status.set(event["text"])
             elif kind == "models":
+                self.installed_models = tuple(event["names"])
                 if self.engine.get() == "Ollama" and not self.busy:
                     self.model_entry.configure(values=event["names"])
                     self.status.set(f"{len(event['names'])} installed local Ollama models")
@@ -618,13 +730,19 @@ class SongTranslatorTab(ttk.Frame):
         window.title("Edit lyric line")
         window.configure(bg=PANEL)
         window.transient(self.winfo_toplevel())
-        window.geometry("650x390")
-        window.minsize(420, 300)
+        window.geometry("720x510")
+        window.minsize(480, 390)
         window.columnconfigure(0, weight=1)
         window.rowconfigure(2, weight=1)
         window.rowconfigure(4, weight=1)
-        ttk.Label(window, text=f"Line {row['id']}  |  {srt_time(row['start'])} – {srt_time(row['end'])}",
-                  style="Song.Title.TLabel").grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 8))
+        timing = ttk.Frame(window, padding=12)
+        timing.grid(row=0, column=0, sticky="ew")
+        ttk.Label(timing, text=f"Line {row['id']}", style="Song.Title.TLabel").pack(side="left", padx=(0, 12))
+        start = tk.StringVar(value=srt_time(row["start"]))
+        end = tk.StringVar(value=srt_time(row["end"]))
+        for title, var in (("Start", start), ("End", end)):
+            ttk.Label(timing, text=title).pack(side="left", padx=(6, 4))
+            ttk.Entry(timing, textvariable=var, width=14).pack(side="left")
         ttk.Label(window, text="Original lyrics", style="Song.TLabel").grid(row=1, column=0, sticky="w", padx=14)
         original = tk.Text(window, bg=FIELD, fg=FG, insertbackground=FG, wrap="word",
                            font=("Myanmar Text", 11), height=4, relief="flat", padx=8, pady=6)
@@ -635,8 +753,17 @@ class SongTranslatorTab(ttk.Frame):
                               font=("Myanmar Text", 11), height=4, relief="flat", padx=8, pady=6)
         translation.grid(row=4, column=0, sticky="nsew", padx=14, pady=(4, 10))
         translation.insert("1.0", row["translation"])
+        roman_text = None
+        if self.romanize or row.get("romanization"):
+            roman_frame = ttk.Frame(window, padding=(14, 0, 14, 8))
+            roman_frame.grid(row=5, column=0, sticky="ew")
+            roman_frame.columnconfigure(0, weight=1)
+            ttk.Label(roman_frame, text="Romanized pronunciation").grid(row=0, column=0, sticky="w")
+            roman_text = ttk.Entry(roman_frame)
+            roman_text.grid(row=1, column=0, sticky="ew")
+            roman_text.insert(0, row.get("romanization", ""))
         actions = tk.Frame(window, bg=PANEL)
-        actions.grid(row=5, column=0, sticky="ew", padx=14, pady=(0, 12))
+        actions.grid(row=6, column=0, sticky="ew", padx=14, pady=(0, 12))
         def save_edit():
             if self.busy or row not in self.rows:
                 window.destroy()
@@ -645,8 +772,17 @@ class SongTranslatorTab(ttk.Frame):
             if not a or not b:
                 messagebox.showwarning("Review", "Both fields must contain text.", parent=window)
                 return
+            try:
+                begin, finish = parse_time(start.get()), parse_time(end.get())
+                if finish <= begin or self.duration and finish > self.duration:
+                    raise ValueError("End must be after start and within the audio duration.")
+            except ValueError as exc:
+                messagebox.showerror("Timing", str(exc), parent=window)
+                return
             previous = row.copy()
-            row.update(original=a, translation=b, flags=[])
+            row.update(original=a, translation=b, start=begin, end=finish, flags=[])
+            if roman_text is not None:
+                row["romanization"] = roman_text.get().strip()
             try:
                 write_json(self.folder / "reviewed.json", {"context": self.context, "mood": self.mood.get(),
                                                          "theme": self.theme.get(), "rows": self.rows})
@@ -656,6 +792,47 @@ class SongTranslatorTab(ttk.Frame):
                 return
             window.destroy()
             self._refresh_table()
+        def retranslate():
+            source = original.get("1.0", "end-1c").strip()
+            if not source:
+                return
+            if not messagebox.askyesno("Retranslate", f"Send this line to {self.engine.get()} for translation?", parent=window):
+                return
+            config = {"engine": self.engine.get(),
+                      "model": (self.gemini_model if self.engine.get() == "Gemini" else self.ollama_model).get(),
+                      "env_path": self.env_path(), "temperature": self.temperature,
+                      "custom_prompt": self.custom_prompt, "keep_names": self.keep_names, "romanize": self.romanize}
+            mode = self.mode.get()
+            result = queue.Queue()
+            retry_button.configure(state="disabled")
+            def work():
+                try:
+                    from song_translator_worker import MODE_INSTRUCTIONS
+                    prompt = ("Translate each user-supplied lyric segment to Myanmar (Burmese). "
+                              + MODE_INSTRUCTIONS[mode] + ' Return JSON {"lines":[{"id":1,"translation":"..."}]}. '
+                              + "Context: " + self.context[:850] + "\nSource: " + source)
+                    reply = Translator(config).ask(prompt)
+                    result.put((True, str(reply["lines"][0]["translation"])))
+                except Exception as exc:
+                    result.put((False, str(exc)))
+            def receive():
+                if not window.winfo_exists():
+                    return
+                try:
+                    ok, value = result.get_nowait()
+                except queue.Empty:
+                    window.after(150, receive)
+                    return
+                retry_button.configure(state="normal")
+                if not ok:
+                    messagebox.showerror("Retranslate", value, parent=window)
+                elif original.get("1.0", "end-1c").strip() == source:
+                    translation.delete("1.0", "end")
+                    translation.insert("1.0", value)
+            threading.Thread(target=work, daemon=True).start()
+            window.after(150, receive)
+        retry_button = ttk.Button(actions, text="Retranslate line", command=retranslate)
+        retry_button.pack(side="left")
         ttk.Button(actions, text="Cancel", style="Song.TButton", command=window.destroy).pack(side="right")
         ttk.Button(actions, text="Apply line edit / mark reviewed", style="Song.Start.TButton",
                    command=save_edit).pack(side="right", padx=(0, 8))
@@ -708,13 +885,30 @@ class SongTranslatorTab(ttk.Frame):
             return
         self.log_window = tk.Toplevel(self)
         self.log_window.title("Song Translator — Run log")
-        self.log_window.geometry("650x380")
+        self.log_window.geometry("900x560")
+        self.log_window.minsize(480, 300)
         self.log_window.configure(bg=PANEL)
         self.log_view = tk.Text(self.log_window, bg=FIELD, fg=FG, wrap="word", font=("Consolas", 10))
         self.log_view.pack(fill="both", expand=True, padx=10, pady=10)
         self.log_view.insert("1.0", "\n".join(self.log_lines))
         self.log_view.see("end")
         self.log_view.configure(state="disabled")
+        actions = ttk.Frame(self.log_window, padding=8)
+        actions.pack(fill="x")
+        def copy_log():
+            self.log_window.clipboard_clear()
+            self.log_window.clipboard_append("\n".join(self.log_lines))
+        def save_log():
+            path = filedialog.asksaveasfilename(parent=self.log_window, defaultextension=".txt",
+                                                filetypes=[("Text", "*.txt")], initialfile="song_run_log.txt")
+            if path:
+                try:
+                    Path(path).write_text("\n".join(self.log_lines) + "\n", encoding="utf-8")
+                except OSError as exc:
+                    messagebox.showerror("Save log", str(exc), parent=self.log_window)
+        ttk.Button(actions, text="Copy log", command=copy_log).pack(side="left")
+        ttk.Button(actions, text="Save log…", command=save_log).pack(side="left", padx=8)
+        ttk.Button(actions, text="Close", command=self.log_window.destroy).pack(side="right")
 
     def _export(self, fmt):
         if not self.rows or self.busy:

@@ -15,7 +15,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from uuid import uuid4
 
-from song_translator_worker import EVENT, MODES, export_srt, export_text, srt_time, write_json, parse_time, Translator
+from song_translator_worker import EVENT, MODES, export_srt, export_subtitled_mp4, export_text, srt_time, write_json, parse_time, Translator
 
 from ui_theme import BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER, SUCCESS, DANGER, ON_ACCENT
 LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese": "ja",
@@ -329,6 +329,8 @@ class SongTranslatorTab(ttk.Frame):
         self.export_srt = button(footer, "Export SRT", lambda: self._export("srt"), state="disabled")
         self.export_txt.grid(row=1, column=1, padx=(4, 0), sticky="e")
         self.export_srt.grid(row=1, column=2, padx=(6, 0), sticky="e")
+        self.export_video = button(footer, "Export MP4", lambda: self._export("mp4"), state="disabled")
+        self.export_video.grid(row=2, column=0, columnspan=4, sticky="e", pady=(4, 0))
         self._wide_footer = None
         def place_footer(event):
             wide = event.width >= 1350
@@ -547,7 +549,7 @@ class SongTranslatorTab(ttk.Frame):
             widget.configure(state="disabled" if running else state)
         self.start_btn.configure(state="disabled" if running else "normal")
         self.stop_btn.configure(state="normal" if running else "disabled")
-        for w in (self.export_txt, self.export_srt):
+        for w in (self.export_txt, self.export_srt, self.export_video):
             w.configure(state="disabled" if running or not self.rows else "normal")
         self.edit_btn.configure(state="disabled" if running or self.selected_id is None else "normal")
         self.refresh_models.configure(state="disabled" if running or self.engine.get() == "Gemini" else "normal")
@@ -584,7 +586,7 @@ class SongTranslatorTab(ttk.Frame):
         config = {"source": str(source.resolve()), "folder": str(self.folder), "ffmpeg": self.tool("ffmpeg"),
                   "language": LANGUAGES.get(self.language.get(), "auto"), "whisper": self.whisper.get(),
                   "device": self.device.get(), "engine": self.engine.get(), "model": model,
-                  "env_path": self.env_path(), "mode": self.mode.get(), "separate": self.separate.get(),
+                  "env_path": self.env_path(), "gemini_model": self.gemini_model.get().strip(), "mode": self.mode.get(), "separate": self.separate.get(),
                   "custom_prompt": self.custom_prompt, "temperature": self.temperature,
                   "keep_names": self.keep_names, "romanize": self.romanize}
         self.cfg["song_translator"] = {"custom_prompt": self.custom_prompt, "temperature": self.temperature,
@@ -660,6 +662,10 @@ class SongTranslatorTab(ttk.Frame):
             if kind == "progress":
                 self.percent.set(event["percent"])
                 self.status.set(event["text"])
+            elif kind == "video_export":
+                self.export_video.configure(state="disabled" if self.busy else "normal")
+                self.status.set(event["text"])
+                self._log(event["text"])
             elif kind in ("status", "log", "error"):
                 self._log(event["text"])
                 if kind != "log":
@@ -931,6 +937,9 @@ class SongTranslatorTab(ttk.Frame):
         path = filedialog.asksaveasfilename(initialdir=str(output), defaultextension="." + fmt,
                                             initialfile=Path(self.source.get()).stem + "_my." + fmt,
                                             filetypes=[(fmt.upper(), "*." + fmt)])
+        if path and fmt == "mp4":
+            self._export_mp4(Path(path))
+            return
         if path:
             try:
                 writer = export_srt if fmt == "srt" else export_text
@@ -946,6 +955,25 @@ class SongTranslatorTab(ttk.Frame):
                 self.status.set("Exported Myanmar and original text")
             except OSError as exc:
                 messagebox.showerror("Export failed", str(exc))
+
+    def _export_mp4(self, path):
+        rows = [dict(row) for row in self.rows if row["translation"].strip()]
+        if not rows:
+            messagebox.showerror("Export MP4", "There are no Myanmar subtitles to export.")
+            return
+        ffmpeg, source = self.tool("ffmpeg"), self.source.get()
+        self.export_video.configure(state="disabled")
+        self.status.set("Exporting subtitled MP4…")
+
+        def run():
+            try:
+                export_subtitled_mp4(ffmpeg, source, path, rows)
+                message = f"Exported {path.name}"
+            except (OSError, ValueError, RuntimeError) as exc:
+                message = f"MP4 export failed: {exc}"
+            self.events.put({"kind": "video_export", "text": message})
+
+        threading.Thread(target=run, daemon=True).start()
 
     def _position(self):
         return min(self.play_end, self.play_offset + time.monotonic() - self.play_started) if self.play_started is not None else self.play_offset

@@ -8,6 +8,7 @@ import math
 import os
 import re
 import subprocess
+import tempfile
 import sys
 import time
 import wave
@@ -76,6 +77,25 @@ def run_media(args):
         subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(exc.stderr.decode("utf-8", errors="replace").strip() or "FFmpeg failed") from exc
+
+
+def export_subtitled_mp4(ffmpeg, source, target, rows):
+    """Mux edited Myanmar cues as an MP4 subtitle track with the original audio."""
+    source, target = Path(source).resolve(), Path(target).resolve()
+    if source == target:
+        raise ValueError("Choose a different output name from the source file.")
+    with tempfile.TemporaryDirectory(prefix="song-export-", dir=target.parent) as folder:
+        temp = Path(folder)
+        cues = temp / "myanmar.srt"
+        cues.write_text(export_srt(rows), encoding="utf-8")
+        video = temp / "output.mp4"
+        cmd = [ffmpeg, "-nostdin", "-v", "error", "-i", str(source), "-i", str(cues)]
+        mapping = ["-map", "0:v:0?", "-map", "0:a:0", "-map", "1:s:0"]
+        options = ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-c:s", "mov_text",
+                   "-metadata:s:s:0", "language=mya", "-disposition:s:0", "default",
+                   "-movflags", "+faststart", str(video)]
+        run_media(cmd + mapping + options)
+        video.replace(target)
 
 
 def extract_audio(ffmpeg, source, output):
@@ -367,7 +387,7 @@ def polish_rows(group, translator, mode, context, audio_path):
     apply_translation(group, response)
 
 
-def translate_rows(rows, translator, mode, report, checkpoint, context_details=None, audio_path=None):
+def translate_rows(rows, translator, mode, report, checkpoint, context_details=None, audio_path=None, reviewer=None):
     groups = list(batches(rows))
     summaries, moods, themes = [], [], []
     def payload(group):
@@ -415,15 +435,15 @@ def translate_rows(rows, translator, mode, report, checkpoint, context_details=N
                 if attempt:
                     raise
         checkpoint(context)
-        review_enabled = audio_path is not None and mode != "Literal"
+        review_enabled = audio_path is not None and (reviewer is not None or mode != "Literal")
         report(60 + (23 if review_enabled else 39)*(i+1)/len(groups), f"Translating {i+1}/{len(groups)}")
     if audio_path is not None and mode != "Literal":
-        if translator.engine == "Ollama":
-            emit("log", text="Ollama lyric review uses text and song context.")
+        editor = reviewer or translator
+        emit("log", text=f"{editor.engine} is reviewing the draft lyrics.")
         for i, group in enumerate(groups):
             report(83 + 16*i/len(groups), f"Polishing lyrics {i+1}/{len(groups)}")
             try:
-                polish_rows(group, translator, mode, context, audio_path)
+                polish_rows(group, editor, mode, context, audio_path)
             except Exception:
                 for row in group:
                     row["flags"].append("Lyric polish failed")
@@ -441,6 +461,8 @@ def main(config):
     audio = folder / "original.wav"
     emit("status", text="Checking translation engine (no Ollama model downloads)")
     translator = Translator(config)
+    reviewer = (Translator({**config, "engine": "Gemini", "model": config["gemini_model"]})
+                if config["engine"] == "Ollama" and config.get("gemini_model") else None)
     emit("progress", percent=2, text="Preparing audio")
     extract_audio(config["ffmpeg"], source, audio)
     duration, peaks = waveform(audio)
@@ -462,7 +484,7 @@ def main(config):
     checkpoint("")
     emit("progress", percent=52, text="Analyzing song context")
     translate_rows(rows, translator, config["mode"],
-                   lambda percent, text: emit("progress", percent=percent, text=text), checkpoint, details.update, audio_path=audio)
+                   lambda percent, text: emit("progress", percent=percent, text=text), checkpoint, details.update, audio_path=audio, reviewer=reviewer)
     emit("progress", percent=100, text="Ready for manual review")
 
 

@@ -164,8 +164,14 @@ class App(tk.Tk):
         saved_language = str(self.cfg.get("source_language") or "auto")
         self.source_language = tk.StringVar(value=LANGUAGE_LABELS.get(saved_language, LANGUAGE_LABELS["auto"]))
         self.final_folder = tk.StringVar(value=str(self.cfg.get("final_output_folder") or ""))
+        global EDGE_VOICES, NARRATOR_VOICES
         saved_voice = str(self.cfg.get("narrator_voice") or self.cfg.get("edge_tts_voice_mm")
                           or self.cfg.get("edge_tts_voice") or EDGE_VOICES[0])
+        extras = self.cfg.get("extra_edge_voices", [])
+        if isinstance(extras, list):
+            EDGE_VOICES = tuple(dict.fromkeys((*EDGE_VOICES, *(v for v in extras
+                if isinstance(v, str) and re.fullmatch(r"my-MM-[A-Za-z0-9]+Neural", v)))))
+            NARRATOR_VOICES = EDGE_VOICES + GEMINI_VOICES
         self.edge_voice = tk.StringVar(value=saved_voice if saved_voice in NARRATOR_VOICES else EDGE_VOICES[0])
         self.gemini_direction = tk.StringVar(value=str(self.cfg.get("gemini_direction") or ""))
         self._subtitle_preview_key = None
@@ -363,9 +369,18 @@ class App(tk.Tk):
 
         self.edge_voice_label = ttk.Label(source_box, text="Narrator Voice")
         self.edge_voice_label.grid(row=11, column=0, sticky="w", padx=(0, 8), pady=3)
-        self.edge_voice_combo = ttk.Combobox(source_box, textvariable=self.edge_voice, state="readonly", values=NARRATOR_VOICES)
-        self.edge_voice_combo.grid(row=11, column=1, sticky="ew", pady=3)
+        voice_picker = ttk.Frame(source_box)
+        voice_picker.grid(row=11, column=1, sticky="ew", pady=3)
+        voice_picker.columnconfigure(0, weight=1)
+        self.edge_voice_combo = ttk.Combobox(voice_picker, textvariable=self.edge_voice, state="readonly", values=NARRATOR_VOICES)
+        self.edge_voice_combo.grid(row=0, column=0, sticky="ew")
         self.edge_voice_hint = hint(11, "my-MM = Edge TTS · gemini: = Gemini TTS (.env keys) — one voice all through")
+        voice_tools = ttk.Frame(voice_picker)
+        voice_tools.grid(row=1, column=0, sticky="w", pady=(3, 0))
+        self.voice_test_button = ttk.Button(voice_tools, text="Test voice", command=self._test_voice)
+        self.voice_test_button.pack(side="left")
+        self.voice_refresh_button = ttk.Button(voice_tools, text="Refresh voices", command=self._refresh_voices)
+        self.voice_refresh_button.pack(side="left", padx=(4, 0))
 
         self.edge_speed_label = ttk.Label(source_box, text="Narrator Speed")
         self.edge_speed_label.grid(row=12, column=0, sticky="w", padx=(0, 8), pady=3)
@@ -650,6 +665,71 @@ class App(tk.Tk):
         except Exception:
             pass
         self.destroy()
+
+    def _refresh_voices(self) -> None:
+        self.voice_refresh_button.configure(state="disabled")
+        def run():
+            voices, error = [], None
+            try:
+                import asyncio
+                import edge_tts
+                catalog = asyncio.run(edge_tts.list_voices())
+                voices = sorted({v["ShortName"] for v in catalog if v.get("Locale") == "my-MM"})
+                if not voices:
+                    raise RuntimeError("No Myanmar voices returned.")
+            except Exception as exc:
+                error = str(exc)
+            def done():
+                self.voice_refresh_button.configure(state="normal")
+                if error:
+                    messagebox.showerror("Refresh voices", error)
+                    return
+                global EDGE_VOICES, NARRATOR_VOICES
+                EDGE_VOICES = tuple(dict.fromkeys((*EDGE_VOICES, *voices)))
+                NARRATOR_VOICES = EDGE_VOICES + GEMINI_VOICES
+                self.edge_voice_combo.configure(values=NARRATOR_VOICES)
+                self.cfg["extra_edge_voices"] = list(EDGE_VOICES)
+                save_config(self.cfg)
+            self.after(0, done)
+        threading.Thread(target=run, daemon=True).start()
+
+    def _test_voice(self) -> None:
+        voice = self.edge_voice.get().strip()
+        rate = _format_edge_rate(self.edge_rate_percent.get())
+        pitch = f"{int(self.pitch_hz.get()):+d}Hz"
+        self.voice_test_button.configure(state="disabled", text="Testing…")
+
+        def run():
+            error = None
+            try:
+                import tempfile
+                from core import EdgeTTSEngine
+                from gemini_tts import GeminiTTSEngine
+                with tempfile.TemporaryDirectory(prefix="recap_voice_") as folder:
+                    work = Path(folder)
+                    ffmpeg = _tool_path(self.cfg, "ffmpeg")
+                    if voice.startswith("gemini:"):
+                        engine = GeminiTTSEngine(ffmpeg=ffmpeg, work_dir=work, rate=rate,
+                                                 env_file=str(ROOT_DIR / ".env"),
+                                                 direction=direction)
+                    else:
+                        engine = EdgeTTSEngine(ffmpeg=ffmpeg, work_dir=work, rate=rate, pitch=pitch)
+                    audio = engine.generate_channel99_voice("မင်္ဂလာပါ။ ဒီနေ့ ဇာတ်လမ်းကို အတူတူ ကြည့်ကြရအောင်။", voice)
+                    if sys.platform == "win32":
+                        import winsound
+                        winsound.PlaySound(str(audio), winsound.SND_FILENAME)
+                    else:
+                        subprocess.run(["ffplay", "-nodisp", "-autoexit", "-loglevel", "error", str(audio)], check=True)
+            except Exception as exc:
+                error = str(exc)
+            def done():
+                self.voice_test_button.configure(state="normal", text="Test voice")
+                if error:
+                    messagebox.showerror("Voice test", error)
+            self.after(0, done)
+
+        direction = self.gemini_direction.get()
+        threading.Thread(target=run, daemon=True).start()
 
     def _voice_volume_changed(self, value) -> None:
         import math

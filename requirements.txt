@@ -1,12 +1,14 @@
-# Recap English -> Myanmar (narrator, Edge TTS, Smart Sync) - Python 3.12, 64-bit (python.org installer, tcl/tk ticked)
+# Recap English -> Myanmar (Smart Sync and Splitter), Windows x64, Python 3.12.
 #
-# Install (or just run INSTALL_REQUIREMENTS.bat):
-#   py -3.12 -m pip install -r requirements.txt
-#   py -3.12 -m playwright install chromium        <- Myanmar title/text images
+# Preferred: double-click INSTALL_REQUIREMENTS.bat. It installs Python (if needed),
+# the Visual C++ runtime, .venv, these packages, Chromium, and the pinned
+# FFmpeg/FFprobe pair. It also runs an offline smoke check.
 #
-# Not installed by pip:
-#   - FFmpeg: ffmpeg.exe + ffprobe.exe on PATH, in C:\\ffmpeg\\bin, or in a folder named ffmpeg next to RUN.bat
-#   - Gemini key: copy .env.example to .env and put your key in it
+# Manual repair after setup (from the repo directory, CMD or PowerShell):
+#   .venv\Scripts\python.exe -m pip install -r requirements.txt
+#   .venv\Scripts\python.exe -m playwright install chromium
+#
+# A Gemini key is needed only for Recap; Splitter needs no key or Whisper model.
 
 google-genai==2.34.0        # Gemini translation; latest v2 line, avoids v3 API-default breaking change
 python-dotenv==1.0.1        # reads the Gemini key from .env

@@ -20,9 +20,11 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { Fail ('Bundled file missing: ' + $f) 12 }
     }
 
-    # Python candidates: config.json python_path, the py launcher (3.12 is what INSTALL_REQUIREMENTS.bat uses), PATH.
+    # Prefer the project environment created by INSTALL_REQUIREMENTS.bat; retain an explicit config override.
+    # Older installations without .venv can still use the py launcher or PATH.
     $candidates = New-Object System.Collections.Generic.List[string]
     if ($Config -and $Config.python_path) { $candidates.Add([string]$Config.python_path) }
+    $candidates.Add((Join-Path $Root '.venv\Scripts\python.exe'))
     $ErrorActionPreference = 'Continue'  # a missing py / python must not stop the search
     foreach ($version in @('-3.12', '-3')) {
         try {

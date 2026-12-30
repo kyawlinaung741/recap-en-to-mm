@@ -31,30 +31,66 @@ Full Movie Dub · Whisper + Gemini · Microsoft Edge TTS (Myanmar)
 
 ထွက်လာတဲ့ video မှာ **မူရင်း movie ပုံရိပ်တစ်ခုလုံး** ပါတယ်။ Dialogue အချိန်မှာ မြန်မာအသံက အစားထိုးဝင်ပြီး dialogue မရှိတဲ့အချိန်မှာ မူရင်း music / sound effects တွေ ဆက်ကြားရပါတယ်။
 
-## လိုအပ်တာ
+## Laptop အသစ်မှာ One-click Install (Windows)
 
-| | |
+| လိုအပ်ချက် | အသေးစိတ် |
 |---|---|
-| Windows | 10 / 11 (64-bit) |
-| Python | **3.12, 64-bit** — [python.org](https://www.python.org/downloads/) ကနေ သွင်းပါ။ "Add python.exe to PATH" နဲ့ "tcl/tk" ကို အမှန်ခြစ်ပါ |
-| FFmpeg | `ffmpeg.exe` + `ffprobe.exe` — မရှိရင် `INSTALL_REQUIREMENTS.bat` က အလိုလို download လုပ်ပေးတယ် ([gyan.dev builds](https://www.gyan.dev/ffmpeg/builds/)) |
-| Gemini API key | အခမဲ့ ရတယ် — [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
-| Internet | Gemini နဲ့ Edge TTS အတွက် |
-| NVIDIA GPU | မဖြစ်မနေ မလိုဘူး။ ရှိရင် Whisper နဲ့ video render ပိုမြန်တယ် (NVENC)။ မရှိရင် CPU နဲ့ အလိုလို လုပ်တယ် |
+| Windows | Windows 10/11 x64 (Intel/AMD) |
+| Internet | ပထမဆုံး Setup အတွက် လိုပါတယ်။ Download အကြီးတွေရှိလို့ Wi-Fi တည်ငြိမ်တဲ့နေရာမှာ လုပ်ပါ။ |
+| Storage | Setup, FFmpeg archive, Python/Chromium cache နဲ့ နောက်ပိုင်း Whisper model တွေအတွက် အနည်းဆုံး 10 GB လွတ်ထားပါ။ Video/job ဖိုင်တွေက သီးခြားနေရာလိုပါတယ်။ |
+| GPU | မဖြစ်မနေ မလိုပါ။ Supported GPU driver ရှိရင် GPU encode လုပ်နိုင်ပါတယ်။ မရရင် CPU သုံးပါတယ်။ |
+| Gemini API key | Recap ဘာသာပြန်/အသံအတွက် လိုတဲ့အခါ [Google AI Studio](https://aistudio.google.com/apikey) မှာ ရယူပါ။ **Splitter သာသုံးမယ်ဆိုရင် မလိုပါ။** |
 
-## ထည့်သွင်းနည်း (တစ်ခါပဲ လုပ်ရ)
+### အဆင့် ၁ — Download & Setup
 
-1. ဒီ repo ကို download လုပ်ပါ (**Code → Download ZIP** ပြီးရင် ဖြည်ပါ၊ သို့မဟုတ် `git clone`)။
-2. Python 3.12 ကို သွင်းပါ (အပေါ်က ဇယားကို ကြည့်ပါ)။
-3. **`INSTALL_REQUIREMENTS.bat`** ကို double-click နှိပ်ပါ။ အောက်ပါတွေကို သွင်းပေးပါမယ်:
-   - Python package တွေ
-   - Title စာရေးဖို့ လိုတဲ့ Chromium
-   - **FFmpeg** — စက်ထဲမှာ မရှိရင် (~100 MB) download လုပ်ပြီး ဒီ folder ထဲက `ffmpeg\` ထဲ ထည့်ပေးပါမယ်။ PATH ထဲ (သို့) `C:\ffmpeg\bin\` မှာ ရှိပြီးသားဆိုရင် အဲ့ဒါကိုပဲ သုံးပါတယ်။
-4. **`.env.example`** ကို **`.env`** လို့ copy ကူးပါ။ ပြီးရင် ဖွင့်ပြီး key ထည့်ပါ:
+1. [smart-sync-update branch](https://github.com/kyawlinaung741/recap-en-to-mm/tree/smart-sync-update) ကို ဖွင့်ပါ။ **Code → Download ZIP** နှိပ်ပြီး ZIP ကို အပြည့်အစုံ ဖြည်ပါ။ ZIP ထဲကနေ တိုက်ရိုက်မဖွင့်ပါနဲ့။ ဥပမာ `C:\RecapApp\` လို ကိုယ်ရေးခွင့်ရှိတဲ့ folder ထဲ ထားပါ။
+2. App ကို ဖွင့်ထားရင် ပိတ်ပါ။ **`INSTALL_REQUIREMENTS.bat` ကို တစ်ခါပဲ double-click** နှိပ်ပါ။ Windows က Microsoft runtime installer အတွက် UAC အတည်ပြုချက် တောင်းရင် ဆက်လုပ်ဖို့ ခွင့်ပြုပါ။
+3. Installer က အောက်ပါအဆင့် ၇ ခုကို အစဉ်လိုက် လုပ်ပေးပါမယ်။
+
+   | Setup step | အလိုအလျောက် လုပ်ပေးမယ့်အရာ |
+   |---|---|
+   | 1/7 Python | သင့်စက်မှာ Python 3.12 x64 + Tcl/Tk ရှိရင် ပြန်သုံးမယ်။ မရှိရင် python.org ရဲ့ signed Windows installer သွင်းပြီး project ထဲက `.venv\` သီးသန့် environment တည်ဆောက်မယ်။ |
+   | 2/7 VC++ | Microsoft Visual C++ x64 Runtime မရှိရင် တရားဝင် Microsoft installer ဖြင့် သွင်းမယ်။ |
+   | 3/7 Packages | `requirements.txt` ထဲက Gemini, Whisper, Edge TTS, PyAV, NumPy, Pillow အပါအဝင် Python packages အကုန်သွင်းပြီး dependency consistency စစ်မယ်။ |
+   | 4/7 Chromium | မြန်မာ Title/Subtitle/Text Box ပုံထုတ်ဖို့ Playwright Chromium သွင်းမယ်။ |
+   | 5/7 FFmpeg | Recap နဲ့ Splitter **နှစ်ခုလုံးသုံးတဲ့ FFmpeg + FFprobe 8.0.1** ကို matching pair အဖြစ် `ffmpeg\` folder ထဲ ပြင်ဆင်မယ်။ |
+   | 6/7 Settings | `.env` မရှိမှ `.env.example` ကနေ ကူးမယ်။ ရှိပြီးသား key၊ config နဲ့ job ဖိုင်တွေ မဖျက်ဘူး။ |
+   | 7/7 Test | Python imports၊ Tk၊ Chromium၊ FFmpeg/FFprobe version၊ CPU video encoding နဲ့ GPU encoder စမ်းသပ်မှုတွေ စစ်မယ်။ |
+
+4. **`SETUP OK` / `SETUP COMPLETE`** ပြရင် `RUN.bat` ကို double-click ဖွင့်ပါ။ Error ပြရင် စာမျက်နှာအောက်က Troubleshooting ကိုကြည့်ပြီး ပြုပြင်ကာ Installer အတူတူကို ပြန်နှိပ်နိုင်ပါတယ်။
+
+### FFmpeg / Splitter compatibility
+
+- FFmpeg/FFprobe **8.0.1 Windows essentials build** (GTX 1070/Pascal NVENC API 13.0 compatibility အတွက် သတ်မှတ်ထားတဲ့ version) ကို [GyanD 8.0.1 release](https://github.com/GyanD/codexffmpeg/releases/tag/8.0.1) ကနေ ~101 MB download လုပ်မယ်။ ZIP ရဲ့ SHA256 ကို အတည်ပြုပြီးမှ ထည့်မယ်။ FFmpeg/FFprobe နှစ်ခုလုံး version စစ်မယ်။
+- Version မှန်တဲ့ standalone pair ရှိပြီးသားဆိုရင် download ပြန်မလုပ်ဘဲ project-local folder ထဲ ပြန်သုံးမယ်။ Download အောင်မြင်ပြီးသား ZIP ကို local setup cache မှာလည်း ပြန်သုံးနိုင်ပါတယ်။ App ထဲက FFmpeg အဟောင်းကို အစားထိုးရရင် `ffmpeg\backup-before-8.0.1-...\` ထဲ backup သိမ်းပေးမယ်။
+- **Recap အပါအဝင် Splitter က `ffmpeg\ffmpeg.exe` နဲ့ `ffmpeg\ffprobe.exe` ကို default သုံးပါတယ်။** PATH သတ်မှတ်ဖို့ မလိုပါ။ `config.json` ထဲမှာ `ffmpeg_path` / `ffprobe_path` ကို ကိုယ်တိုင်သတ်မှတ်ထားရင် အဲဒီ override ကိုပဲ အရင်သုံးမှာမို့ မလိုတော့ရင် backup ယူပြီး သက်ဆိုင်ရာ override တွေကို ရှင်းပါ။
+- GPU encoder ကို ဗီဒီယိုတိုတစ်ခုနဲ့ စမ်းသပ်ပြီး `h264_nvenc: GPU encoding test OK` စတာတွေ ပြမယ်။ Encoder စာရင်းထဲမှာ ပါနေရုံနဲ့ တကယ် GPU သုံးနိုင်တာ မဟုတ်ပါ။ GPU test မအောင်မြင်ရင် CPU test အောင်မြင်သရွေ့ Setup ဆက်ပြီး App သုံးနိုင်ပါတယ်။
+- GTX 1070 အတွက် NVENC video encode နှင့် Whisper CUDA transcription ဟာ သီးခြားစနစ်တွေပါ။ **Driver၊ CUDA 12 cuBLAS / သက်ဆိုင်ရာ cuDNN runtime ကို Setup က အလိုအလျောက် မပြောင်းပါ။** GPU Whisper မရရင် CPU fallback သုံးနိုင်ပါတယ်။ NVIDIA/Intel/AMD driver လိုအပ်ရင် ထုတ်လုပ်သူရဲ့ တရားဝင် driver သွင်းပါ။ Whisper GPU လိုရင် [faster-whisper GPU requirements](https://github.com/SYSTRAN/faster-whisper#gpu) နဲ့ ကိုက်ညီတဲ့ library များ သီးခြားပြင်ဆင်ပါ။
+
+### အဆင့် ၂ — App ဖွင့်ပြီး အသုံးပြုခြင်း
+
+- **Splitter:** `RUN.bat` → **Splitter** tab → **+ Videos** → ကြာချိန်၊ Ratio / Fill၊ Quality၊ Text Box၊ Part Number ရွေးပါ → **START SPLIT**။ ပထမဆုံး ဗီဒီယိုတိုတစ်ခုနဲ့ စမ်းပါ။ Gemini key, Whisper model သို့မဟုတ် TTS internet မလိုပါ။
+- **Recap:** Gemini key ကို `.env` ထဲ ဖြည့်ပါ။
    ```ini
    GEMINI_API_KEY=ကိုယ့်_key
    ```
-   Key တစ်ခုထက် ပိုထည့်ချင်ရင် App ကိုဖွင့်ပြီး အပေါ်ဘက် **API Keys** ခလုတ်ကို နှိပ်ပါ။ အဲဒီနေရာမှာ Key 1၊ Key 2၊ Key 3 ဆိုပြီး အကွက် ၃ ခုရှိပါတယ်။ Google AI Studio က ရထားတဲ့ Key တွေကို အကွက်တစ်ခုစီမှာ ကူးထည့်ပြီး **Save Keys** နှိပ်ပါ။ `.env` ဖိုင်ထဲကို အလိုအလျောက် သိမ်းပေးပြီး နောက်တစ်ကြိမ် **START / RESUME** နှိပ်တဲ့အခါ သုံးပါတယ်။ Key တစ်ခုရဲ့ quota ပြည့်သွားရင် နောက် Key ကို အလိုအလျောက် ပြောင်းသုံးပါတယ်။ လက်ရှိ run နေတဲ့အလုပ်အတွင်း Key ပြောင်းထားရင် နောက်တစ်ကြိမ် START / RESUME မှာ စတင်သက်ရောက်ပါမယ်။
+   Key တစ်ခုထက် ပိုထည့်ချင်ရင် App ကိုဖွင့်ပြီး အပေါ်ဘက် **API Keys** ခလုတ်ကို နှိပ်ပါ။ Key 1၊ Key 2၊ Key 3 အကွက်တွေမှာ Google AI Studio က ရထားတဲ့ Key တွေကို ထည့်ပြီး **Save Keys** နှိပ်ပါ။ `.env` ထဲ သိမ်းပေးပြီး နောက်တစ်ကြိမ် **START / RESUME** မှာ သုံးပါတယ်။ Key quota ပြည့်သွားရင် နောက် key ကို ပြောင်းသုံးပါတယ်။
+- Recap ပထမဆုံး Transcription စချိန်မှာ ရွေးထားတဲ့ Whisper model ကို Hugging Face ကနေ သီးခြား download လုပ်ပါမယ် (English ~460 MB၊ multilingual medium ~1.5 GB ခန့်)။ Splitter သုံးသူတွေ Data မကုန်စေဖို့ Setup မှာ model ကြီးတွေ ကြိုမဒေါင်းပါ။ Gemini နဲ့ Edge TTS အတွက် သုံးနေချိန် Internet လိုပါတယ်။
+
+### Setup မအောင်မြင်ရင် / စစ်ဆေးချင်ရင်
+
+- `logs\install.log` မှာ အဆင့်လိုက်မှတ်တမ်းကို ကြည့်ပါ။ Error အကြောင်းမသိဘဲ `.venv` / `ffmpeg` folder ကို မဖျက်ပါနဲ့။ Internet ပြန်ကောင်းရင် `INSTALL_REQUIREMENTS.bat` ထပ် run နိုင်ပါတယ်။ အောင်မြင်ပြီးသား package/Chromium/FFmpeg ကို ဖြစ်နိုင်သမျှ ပြန်သုံးမယ်။
+- Setup က Python installer၊ VC++ installer နဲ့ FFmpeg ZIP ကို `%LOCALAPPDATA%\RecapMyanmar\setup-cache` မှာ cache ထားပါတယ်။ အောင်မြင်ပြီး App သုံးနိုင်တာ သေချာမှ နေရာလွတ်လိုရင် ဒီ cache ဖိုင်တွေကို ရှင်းနိုင်ပါတယ် (နောက်တစ်ကြိမ် လိုအပ်ရင် ပြန် download ဖြစ်နိုင်ပါတယ်)။
+- PowerShell ကို repo folder ထဲမှာ ဖွင့်ပြီး အောက်က commands နဲ့ စစ်နိုင်ပါတယ်။
+
+   ```powershell
+   .\.venv\Scripts\python.exe --version
+   .\ffmpeg\ffmpeg.exe -version
+   .\ffmpeg\ffprobe.exe -version
+   .\.venv\Scripts\python.exe .\app\check_install.py
+   ```
+
+- Python installer မအောင်မြင်ရင် [Python 3.12.10 x64](https://www.python.org/downloads/release/python-31210/) ကို Tcl/Tk + pip ပါအောင် ကိုယ်တိုင် install လုပ်ပြီး Setup ပြန် run ပါ။ Microsoft runtime တောင်းရင် [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe) ကို သွင်းပြီး ပြန်စမ်းပါ။ Restart လိုကြောင်း ပြရင် အရင် restart လုပ်ပါ။
 
 > ⚠️ `.env` ထဲမှာ ကိုယ့် key ရှိလို့ ဘယ်သူ့ကိုမှ မပို့ပါနဲ့၊ GitHub ပေါ်လည်း မတင်ပါနဲ့ (`.gitignore` ထဲမှာ ထည့်ထားပြီးသားပါ)။
 
@@ -98,7 +134,7 @@ Window ထိပ်က **Splitter** tab ကို နှိပ်ပါ။ ရ�
 
 - **Stream Copy** — Original frame၊ 1080p မူရင်း resolution၊ Text Box / Part Number မပါဘဲ ဖြတ်မယ့် start/end နှစ်ခုလုံး keyframe နဲ့ ကိုက်ညီမှသာ သုံးပါတယ်။ ဒီနည်းက video ကို ပြန် encode မလုပ်ဘဲ မြန်မြန်ခွဲပေးနိုင်ပါတယ်။
 - အဲဒီအခြေအနေမပြည့်ရင် (ဥပမာ Blur/Crop/Ratio ပြောင်းခြင်း၊ Text Box/Part Number ထည့်ခြင်း၊ 720p/480p ရွေးခြင်း၊ keyframe မကိုက်ခြင်း) ရရှိတဲ့ GPU encoder ကို **NVIDIA NVENC → Intel Quick Sync → AMD AMF** အစဉ်နဲ့ ရွေးပြီး encode လုပ်ပါတယ်။
-- GPU encoder အမှားတက်ခြင်း သို့မဟုတ် သတ်မှတ်ထားတဲ့ အချိန်ကျော်ခြင်းဖြစ်ရင် **အဲဒီအပိုင်းတစ်ခုတည်းကို CPU libx264 နဲ့ ပြန်လုပ်ပါတယ်**။ GPU fallback ပြီးနောက် splitter က နောက်အပိုင်းများကိုလည်း တည်ငြိမ်စွာ ဆက်လုပ်ပါတယ်။
+- GPU encoder အမှားတက်ခြင်း သို့မဟုတ် သတ်မှတ်ထားတဲ့ အချိန်ကျော်ခြင်းဖြစ်ရင် **အဲဒီအပိုင်းတစ်ခုတည်းကို CPU libx264 နဲ့ ပြန်လုပ်ပါတယ်**။ GPU encoder မအောင်မြင်တဲ့ run မှာ ကျန်အပိုင်းတွေကို CPU libx264 နဲ့ တိုက်ရိုက်ဆက်လုပ်ပါတယ်။ နောက် run မှာ GPU ကို ပြန်စမ်းပါတယ်။
 - **Sequential Worker = 1** — FFmpeg filter/audio အလုပ်များကြောင့် CPU နှင့် GPU memory မလွန်ကဲစေရန် အပိုင်းများကို တစ်ပိုင်းပြီးမှ နောက်တစ်ပိုင်း render လုပ်ပါတယ်။
 - **Resume / Checkpoint** — ပြီးသားအပိုင်းတွေကို သိမ်းထားပြီး ရပ်သွားရင် မပြီးသေးတာကနေ ဆက်လုပ်ပါတယ်။
 
@@ -216,7 +252,7 @@ English စာကို **စာကြောင်း (sentence) တစ်ကြ
 
 | တွေ့ရတာ | လုပ်ရမယ့်အရာ |
 |---|---|
-| `Python with the required packages was not found` | `INSTALL_REQUIREMENTS.bat` ကို ပြန် run ပါ။ Python 3.12 ကို PATH ထဲ ထည့်ထားဖို့ လိုပါတယ်။ |
+| `Python with the required packages was not found` | `INSTALL_REQUIREMENTS.bat` ကို ပြန် run ပါ။ Installer က `.venv` ကို ပြင်ဆင်ပေးပါတယ်။ `logs\install.log` ကို စစ်ပါ။ |
 | `Gemini API key မတွေ့ပါ` | `.env` ရှိမရှိ၊ `GEMINI_API_KEY=` နောက်မှာ key ပါမပါ စစ်ပါ။ UI ရဲ့ **Gemini .env** မှာ မှန်ကန်တဲ့ ဖိုင်ကို ရွေးပါ။ |
 | `key pool exhausted` / 429 | ဒီနေ့ ကန့်သတ်ချက် ပြည့်သွားလို့ပါ။ Key ထပ်ထည့်ပါ (သို့) နောက်နေ့ **START / RESUME** နှိပ်ပါ။ |
 | `open() got an unexpected keyword argument 'metadata_errors'` | `av` version အသစ် (19) ကြောင့်ပါ။ Repo အသစ်ကို ပြန် download လုပ်ပြီး `INSTALL_REQUIREMENTS.bat` ကို ပြန် run ပါ (`av==18.0.0` ကို သွင်းပေးပါမယ်)။ |
@@ -229,15 +265,18 @@ English စာကို **စာကြောင်း (sentence) တစ်ကြ
 | Gemini `User location is not supported for the API use` | Gemini က ကိုယ့် internet (VPN server) ရဲ့ နိုင်ငံကို လက်မခံတာပါ။ VPN server (နိုင်ငံ) ပြောင်းပြီး **START / RESUME** ပြန်နှိပ်ပါ။ |
 | `Edge TTS FAILED at segment 123` | အဲ့စာကြောင်းမှာ အသံ မထွက်လို့ ရပ်တာပါ။ **Yes** နှိပ်ရင် Edit Text ပွင့်လာပါမယ် — မြန်မာလို ပြင်ပြီး Save → **START / RESUME**။ |
 | `Gemini JSON response failed after 3 attempts` | Gemini ရဲ့ အဖြေ ပျက်နေတာပါ။ **START / RESUME** ပြန်နှိပ်ရင် ဆက်လုပ်ပါတယ်။ (Story context အဆင့်မှာဆိုရင် အခု version က အဲ့အပိုင်းကို ချန်ပြီး ဆက်သွားလို့ မရပ်တော့ပါ။) |
-| `[WinError 2] The system cannot find the file specified` (သို့) `ffmpeg.exe မတွေ့ပါ` (Preview မှာ `00:00 / 00:00`) | FFmpeg မရှိလို့ပါ။ `INSTALL_REQUIREMENTS.bat` ကို ပြန် run ပါ (FFmpeg ကို `ffmpeg\` ထဲ ထည့်ပေးပါမယ်)။ (သို့) gyan.dev ကနေ download လုပ်ပြီး `ffmpeg.exe`၊ `ffprobe.exe` ကို `RUN.bat` ဘေးက `ffmpeg` folder ထဲ ထည့်ပါ။ |
-| Title မြန်မာစာ မပေါ်ဘူး | `py -3.12 -m playwright install chromium` ကို run ပါ။ ဖောင့်ကို `RECAP_MM_FONT` (environment variable) (သို့) `title_font_path` နဲ့ ပြောင်းလို့ရပါတယ်။ |
+| `[WinError 2] The system cannot find the file specified` (သို့) `ffmpeg.exe မတွေ့ပါ` (Preview မှာ `00:00 / 00:00`) | FFmpeg မရှိလို့ပါ။ `INSTALL_REQUIREMENTS.bat` ကို ပြန် run ပါ (FFmpeg ကို `ffmpeg\` ထဲ ထည့်ပေးပါမယ်)။ (သို့) [pinned 8.0.1 build](https://github.com/GyanD/codexffmpeg/releases/tag/8.0.1) ကနေ download လုပ်ပြီး `ffmpeg.exe`၊ `ffprobe.exe` ကို `RUN.bat` ဘေးက `ffmpeg` folder ထဲ ထည့်ပါ။ |
+| Title မြန်မာစာ မပေါ်ဘူး | `.\.venv\Scripts\python.exe -m playwright install chromium` ကို run ပါ။ ဖောင့်ကို `RECAP_MM_FONT` (environment variable) (သို့) `title_font_path` နဲ့ ပြောင်းလို့ရပါတယ်။ |
 | Log မှာ `⚠️ ID 00012: removed letters of another script` | Gemini က မြန်မာစာထဲ တခြားဘာသာ စာလုံး ထည့်ခဲ့လို့ ဖယ်ထားတာပါ။ အဲ့စာကြောင်းကို `timestamp_translations.json` ထဲမှာ ကြည့်ပါ။ |
 
 ## Folder ဖွဲ့စည်းပုံ
 
 ```
 RUN.bat                    UI ဖွင့်ဖို့
-INSTALL_REQUIREMENTS.bat   Python package + Chromium သွင်းဖို့
+INSTALL_REQUIREMENTS.bat   One-click Setup (Python, VC++, packages, Chromium, FFmpeg, checks)
+.venv/                     App Python packages (Setup က ဖန်တီးပေး)
+ffmpeg/                    FFmpeg 8.0.1 + FFprobe (Recap + Splitter)
+logs/install.log           Setup မှတ်တမ်း
 .env.example               Gemini key ပုံစံ (.env လို့ copy ကူးပါ)
 requirements.txt
 app/
@@ -254,7 +293,10 @@ app/
   subtitle_fonts.py        စက်ထဲက မြန်မာ font စာရင်း
   recap_subtitles.py       Narration Subtitle UI (font / အရောင် / box …)
   gemini_tts.py            Gemini TTS narrator (တစ်ကားလုံး narrator တစ်ယောက်တည်း)
-  launch.ps1               Python ရှာပြီး UI ဖွင့်တာ
+  install.ps1              One-click setup workflow
+  get_ffmpeg.ps1           SHA256-verified FFmpeg/FFprobe installer
+  check_install.py         Offline setup smoke check
+  launch.ps1               Project Python ရှာပြီး UI ဖွင့်တာ
 recap_runtime/services/
   whisper_service.py       faster-whisper (GPU / CPU)
   ai_service.py            Gemini client (proxy option)
@@ -313,17 +355,27 @@ videos into parts.
 The output has only the Myanmar voice (no original audio or music).
 
 ### Requirements
-Windows 10/11 64-bit · Python 3.12 64-bit (with tcl/tk, on PATH) · FFmpeg (`ffmpeg.exe` +
-`ffprobe.exe` on PATH, in `C:\ffmpeg\bin`, or in a folder named `ffmpeg` here) · a free Gemini API
-key ([aistudio.google.com/apikey](https://aistudio.google.com/apikey)) · internet. An NVIDIA GPU is
-optional (without the CUDA 12 libraries Whisper falls back to the CPU by itself).
+Windows 10/11 x64 (Intel/AMD), internet and free disk space (at least 10 GB recommended
+for setup and model/cache files, plus space for videos). NVIDIA/Intel/AMD GPU drivers
+are optional for video encoding; CUDA/cuBLAS and compatible cuDNN libraries for NVIDIA
+Whisper GPU inference must be configured separately. The app can fall back to CPU.
 
-### Install
-1. Download the repo (Code → Download ZIP) and unzip it.
-2. Run **`INSTALL_REQUIREMENTS.bat`** (pip packages, Chromium for the Myanmar title renderer, and
-   FFmpeg: when it is not on PATH or in `C:\ffmpeg\bin`, about 100 MB is downloaded into `ffmpeg\`).
-   `[WinError 2] The system cannot find the file specified` means FFmpeg is missing — run it again.
-3. Copy **`.env.example`** to **`.env`** and set `GEMINI_API_KEY=`. More keys
+### One-click install
+1. Download the [smart-sync-update branch](https://github.com/kyawlinaung741/recap-en-to-mm/tree/smart-sync-update) (Code → Download ZIP), then extract the entire ZIP into a writable folder.
+2. Close the app and double-click **`INSTALL_REQUIREMENTS.bat`**. It reuses or installs
+   Python 3.12 x64 with Tk, installs the required Microsoft VC++ runtime when missing,
+   creates/reuses the project `.venv`, installs pip packages and Chromium, and installs
+   the SHA256-verified FFmpeg/FFprobe **8.0.1** pair in `ffmpeg\`. This pinned build is
+   intended for GTX 1070/NVENC compatibility. Existing compatible pairs and cached
+   downloads are reused; replaced project-local FFmpeg files are backed up.
+   Existing `.env`, jobs and config are preserved. Windows may ask for UAC approval.
+   Setup runs actual import, Chromium, CPU encode/FFprobe and advisory GPU encoder checks.
+   Wait for **SETUP OK**, then double-click **`RUN.bat`**. If setup fails, check
+   `logs\install.log` and rerun the same installer. Explicit `python_path` / `ffmpeg_path` /
+   `ffprobe_path` settings still override defaults, so check those if using an older config.
+   **Splitter works offline after setup and needs no API key or Whisper model.**
+   For Recap only:
+3. Open the automatically created **`.env`** and set `GEMINI_API_KEY=`. More keys
    (`GEMINI_IMAGE_PROJECT_1_KEY`, `GEMINI_IMAGE_PROJECT_2_KEY`, …) are used in turn when one is used
    up; after all keys the next model is tried
    (`gemini-4-hydrogen → gemini-3.8-flash → gemini-3.5-flash-lite → gemini-3.6-flash → gemini-3.1-flash-lite → gemini-2.5-flash-lite`).

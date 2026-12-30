@@ -1,37 +1,16 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Install Recap English to Myanmar requirements
+title Install Recap English to Myanmar - Smart Sync and Splitter
 
-set "PY=python"
-where py >nul 2>nul && set "PY=py -3.12"
-
-echo [1/4] Updating pip...
-%PY% -m pip install --upgrade pip || goto :fail
-echo [2/4] Installing Python packages from requirements.txt...
-%PY% -m pip install -r requirements.txt || goto :fail
-echo [3/4] Installing Chromium for the Myanmar text renderer...
-%PY% -m playwright install chromium || goto :fail
-echo [4/4] Checking FFmpeg...
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\get_ffmpeg.ps1" || goto :ffmpeg_fail
-
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\install.ps1"
+set "EXITCODE=%ERRORLEVEL%"
 echo.
-echo Done. FFmpeg 8.0.1 (GTX 1070/NVENC compatible) is ready.
-echo Put your Gemini key in .env (copy .env.example) and run RUN.bat.
+if not "%EXITCODE%"=="0" (
+    echo SETUP FAILED - exit code %EXITCODE%.
+    echo See logs\install.log and the README troubleshooting section.
+) else (
+    echo SETUP COMPLETE - double-click RUN.bat to start Recap or Splitter.
+)
 pause
-exit /b 0
-
-:ffmpeg_fail
-echo.
-echo FFmpeg could not be downloaded automatically.
-echo Download the pinned FFmpeg 8.0.1 build from:
-echo https://github.com/GyanD/codexffmpeg/releases/tag/8.0.1
-echo and copy ffmpeg.exe and ffprobe.exe from its bin folder into the "ffmpeg" folder next to RUN.bat.
-pause
-exit /b 1
-
-:fail
-echo.
-echo FAILED - check the messages above. Python 3.12 (64-bit) and internet are needed.
-pause
-exit /b 1
+exit /b %EXITCODE%

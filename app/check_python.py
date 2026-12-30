@@ -13,6 +13,11 @@ NEEDED = {
     "edge_tts": "edge-tts",
     "faster_whisper": "faster-whisper",
     "numpy": "numpy",
+    "av": "av",
+    "ctranslate2": "ctranslate2",
+    "requests": "requests",
+    "playwright": "playwright",
+    "fontTools": "fonttools",
     "tkinter": "tcl/tk (tick it in the Python installer)",
 }
 

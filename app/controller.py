@@ -232,6 +232,60 @@ class App(tk.Tk):
         self._build()
         self.after(150, self._pump)
 
+    def _apply_live_palette(self, name: str) -> None:
+        import ui_theme
+
+        roles = dict(BG="bg", PANEL="panel", FIELD="field", BORDER="border",
+                     FG="fg", MUTED="muted", ACCENT="accent", ACCENT_HOVER="hover")
+        palette = PALETTES[name]
+        old = {role: getattr(ui_theme, role) for role in roles}
+        new = {role: palette[key] for role, key in roles.items()}
+        colors = {old[role]: value for role, value in new.items()}
+        for module_name in ("ui_theme", __name__, "splitter_tab", "song_translator_tab", "narration_editor"):
+            module = sys.modules.get(module_name)
+            if module is not None:
+                for role, value in new.items():
+                    if role in vars(module):
+                        setattr(module, role, value)
+
+        style = ttk.Style(self)
+        styles = [".","TFrame","Panel.TFrame","TLabel","Muted.TLabel","Status.TLabel","TLabelframe","TLabelframe.Label","TEntry","TCombobox","TButton","Compact.TButton","Accent.TButton","Danger.TButton","TCheckbutton","Horizontal.TProgressbar","TNotebook","TNotebook.Tab","Tools.TNotebook.Tab","TSpinbox","TMenubutton","TRadiobutton","TScale","Treeview","Treeview.Heading","TPanedwindow","Nav.TButton","Song.TLabel","Song.Muted.TLabel","Song.Title.TLabel","Song.TEntry","Song.TCombobox","Song.TButton","Song.Start.TButton","Song.TRadiobutton","Song.TCheckbutton","Song.Treeview","Song.Treeview.Heading","Split.Treeview","Split.Treeview.Heading","TScrollbar","Vertical.TScrollbar","Horizontal.TScrollbar","Song.Vertical.TScrollbar","Song.Horizontal.TScrollbar","Nav0.Active.TButton","Nav1.Active.TButton","Nav2.Active.TButton"]
+        for style_name in styles:
+            settings = style.configure(style_name) or {}
+            updates = {key: colors[str(value)] for key, value in settings.items() if str(value) in colors}
+            if updates:
+                style.configure(style_name, **updates)
+            states = style.map(style_name) or {}
+            for key, values in states.items():
+                if any(str(row[-1]) in colors for row in values):
+                    style.map(style_name, **{key: [
+                        (*row[:-1], colors.get(str(row[-1]), row[-1])) for row in values
+                    ]})
+
+        options = ("background", "foreground", "activebackground", "activeforeground",
+                   "disabledforeground", "highlightbackground", "highlightcolor",
+                   "insertbackground", "selectbackground", "selectforeground", "troughcolor")
+        widgets = [self]
+        while widgets:
+            widget = widgets.pop()
+            widgets.extend(widget.winfo_children())
+            keys = widget.keys()
+            changes = {}
+            for key in options:
+                if key in keys:
+                    value = str(widget.cget(key))
+                    if value in colors:
+                        changes[key] = colors[value]
+            if changes:
+                widget.configure(**changes)
+
+        for option, value in (("background", FIELD), ("foreground", FG), ("selectBackground", ACCENT)):
+            self.option_add("*TCombobox*Listbox." + option, value)
+        self.song_tab.table.tag_configure("flag", foreground=FG, background=BG)
+        self.song_tab.table.tag_configure("alternate", background=BG)
+        self.song_tab._draw_wave()
+        self.song_tab._draw_stages()
+
     def _apply_dark_theme(self) -> None:
         style = ttk.Style(self)
         try:
@@ -368,8 +422,7 @@ class App(tk.Tk):
                 theme_choice.set(previous)
                 messagebox.showerror("Appearance", str(exc), parent=self)
                 return
-            if theme_choice.get() != THEME_NAME:
-                messagebox.showinfo("Appearance", "Theme saved. Restart the app to apply it to all tabs.", parent=self)
+            self._apply_live_palette(theme_choice.get())
         for name in PALETTES:
             theme_menu.add_radiobutton(label=name, variable=theme_choice, value=name, command=choose_theme)
         theme_button.configure(menu=theme_menu)

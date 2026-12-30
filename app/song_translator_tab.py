@@ -39,7 +39,7 @@ class SongTranslatorTab(ttk.Frame):
         self.run_state = "idle"
         self.log_lines = []
         self.installed_models = ()
-        self.log_window = self.log_view = self.editor = None
+        self.log_view = self.editor = None
         self.language = tk.StringVar(value=saved.get("language", "Auto-detect"))
         self.whisper = tk.StringVar(value=saved.get("whisper", "medium"))
         self.device = tk.StringVar(value=saved.get("device", "Auto GPU / CPU"))
@@ -296,7 +296,20 @@ class SongTranslatorTab(ttk.Frame):
                         command=self._refresh_table, style="Song.TCheckbutton").grid(row=6, column=0, sticky="w")
         self.review = ttk.Label(right, text="No transcript", style="Song.Muted.TLabel")
         self.review.grid(row=7, column=0, sticky="w", pady=(4, 6))
-        button(right, "View run log", self._show_log).grid(row=8, column=0, sticky="ew")
+        label(right, "Run log").grid(row=8, column=0, sticky="w", pady=(6, 4))
+        log_panel = tk.Frame(right, bg=PANEL)
+        log_panel.grid(row=9, column=0, sticky="nsew")
+        right.rowconfigure(9, weight=2)
+        self.log_view = tk.Text(log_panel, width=23, height=5, bg=FIELD, fg=FG,
+                                wrap="word", font=("Consolas", 9), state="disabled")
+        scroll = ttk.Scrollbar(log_panel, command=self.log_view.yview)
+        scroll.pack(side="right", fill="y")
+        self.log_view.configure(yscrollcommand=scroll.set)
+        self.log_view.pack(side="left", fill="both", expand=True)
+        actions = ttk.Frame(right)
+        actions.grid(row=10, column=0, sticky="ew", pady=(4, 0))
+        button(actions, "Copy", self._copy_log).pack(side="left")
+        button(actions, "Save log…", self._save_log).pack(side="left", padx=(4, 0))
 
         footer = panel(self, padx=10, pady=8)
         footer.grid(row=2, column=0, sticky="ew", pady=(8, 0))
@@ -304,7 +317,13 @@ class SongTranslatorTab(ttk.Frame):
         self.stages = tk.Canvas(footer, width=1, height=38, bg=PANEL, highlightthickness=0)
         self.stages.grid(row=0, column=0, columnspan=4, sticky="ew")
         self.stages.bind("<Configure>", lambda _: self._draw_stages())
-        self.status_label = ttk.Label(footer, textvariable=self.status, style="Song.Muted.TLabel")
+        self.progress_status = tk.StringVar()
+        def update_progress(*_):
+            self.progress_status.set(f"{self.percent.get():.0f}% · {self.status.get()}")
+        self.percent.trace_add("write", update_progress)
+        self.status.trace_add("write", update_progress)
+        update_progress()
+        self.status_label = ttk.Label(footer, textvariable=self.progress_status, style="Song.Muted.TLabel")
         self.status_label.grid(row=1, column=0, sticky="ew", padx=(0, 8))
         self.export_txt = button(footer, "Export TXT", lambda: self._export("txt"), state="disabled")
         self.export_srt = button(footer, "Export SRT", lambda: self._export("srt"), state="disabled")
@@ -518,6 +537,8 @@ class SongTranslatorTab(ttk.Frame):
         if self.log_view is not None and self.log_view.winfo_exists():
             self.log_view.configure(state="normal")
             self.log_view.insert("end", self.log_lines[-1] + "\n")
+            if int(self.log_view.index("end-1c").split(".")[0]) > 2001:
+                self.log_view.delete("1.0", "2.0")
             self.log_view.see("end")
             self.log_view.configure(state="disabled")
 
@@ -554,6 +575,9 @@ class SongTranslatorTab(ttk.Frame):
         self.mood.set("Not analyzed")
         self.theme.set("Not analyzed")
         self.log_lines.clear()
+        self.log_view.configure(state="normal")
+        self.log_view.delete("1.0", "end")
+        self.log_view.configure(state="disabled")
         self.review_only.set(False)
         self.folder = self.jobs_dir / "songs" / uuid4().hex
         self.folder.mkdir(parents=True)
@@ -879,36 +903,18 @@ class SongTranslatorTab(ttk.Frame):
         else:
             self._play()
 
-    def _show_log(self):
-        if self.log_window is not None and self.log_window.winfo_exists():
-            self.log_window.lift()
-            return
-        self.log_window = tk.Toplevel(self)
-        self.log_window.title("Song Translator — Run log")
-        self.log_window.geometry("900x560")
-        self.log_window.minsize(480, 300)
-        self.log_window.configure(bg=PANEL)
-        self.log_view = tk.Text(self.log_window, bg=FIELD, fg=FG, wrap="word", font=("Consolas", 10))
-        self.log_view.pack(fill="both", expand=True, padx=10, pady=10)
-        self.log_view.insert("1.0", "\n".join(self.log_lines))
-        self.log_view.see("end")
-        self.log_view.configure(state="disabled")
-        actions = ttk.Frame(self.log_window, padding=8)
-        actions.pack(fill="x")
-        def copy_log():
-            self.log_window.clipboard_clear()
-            self.log_window.clipboard_append("\n".join(self.log_lines))
-        def save_log():
-            path = filedialog.asksaveasfilename(parent=self.log_window, defaultextension=".txt",
-                                                filetypes=[("Text", "*.txt")], initialfile="song_run_log.txt")
-            if path:
-                try:
-                    Path(path).write_text("\n".join(self.log_lines) + "\n", encoding="utf-8")
-                except OSError as exc:
-                    messagebox.showerror("Save log", str(exc), parent=self.log_window)
-        ttk.Button(actions, text="Copy log", command=copy_log).pack(side="left")
-        ttk.Button(actions, text="Save log…", command=save_log).pack(side="left", padx=8)
-        ttk.Button(actions, text="Close", command=self.log_window.destroy).pack(side="right")
+    def _copy_log(self):
+        self.clipboard_clear()
+        self.clipboard_append("\n".join(self.log_lines))
+
+    def _save_log(self):
+        path = filedialog.asksaveasfilename(parent=self, defaultextension=".txt",
+                                            filetypes=[("Text", "*.txt")], initialfile="song_run_log.txt")
+        if path:
+            try:
+                Path(path).write_text("\n".join(self.log_lines) + "\n", encoding="utf-8")
+            except OSError as exc:
+                messagebox.showerror("Save log", str(exc), parent=self)
 
     def _export(self, fmt):
         if not self.rows or self.busy:

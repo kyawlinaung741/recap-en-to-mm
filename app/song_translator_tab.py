@@ -207,26 +207,31 @@ class SongTranslatorTab(ttk.Frame):
         settings_canvas.bind("<Configure>", lambda e: (settings_canvas.itemconfigure(window, width=e.width), fit_settings()))
         settings_canvas.bind("<MouseWheel>", lambda e: settings_canvas.yview_scroll(-int(e.delta/120), "units"))
 
-        def setting(row, text, widget):
+        def setting(row, text, widget, compact=False):
             label(settings, text).grid(row=row, column=0, sticky="w", pady=5, padx=(0, 8))
-            widget.grid(row=row, column=1, sticky="ew", pady=5)
+            if compact:
+                slot = tk.Frame(settings, bg=PANEL, height=widget.winfo_reqheight())
+                slot.grid(row=row, column=1, sticky="ew", pady=5)
+                widget.place(in_=slot, relwidth=2/3, relheight=1)
+            else:
+                widget.grid(row=row, column=1, sticky="ew", pady=5)
 
         self.separation_choice = tk.StringVar(value="Demucs (optional)" if self.separate.get() else "Off")
         separation = combo(settings, self.separation_choice, ("Off", "Demucs (optional)"), 16)
         separation.bind("<<ComboboxSelected>>", lambda _: (self.separate.set(self.separation_choice.get() != "Off"), self._draw_stages()))
         setting(0, "Vocal separation:", separation)
         setting(1, "ASR:", ttk.Entry(settings, textvariable=self.asr_name, style="Song.TEntry", width=13, state="readonly"))
-        setting(2, "Model:", combo(settings, self.whisper, ("small", "medium", "large-v3", "turbo"), 13))
-        setting(3, "GPU chips:", combo(settings, self.device, GPU_CHOICES, 22))
+        setting(2, "Model:", combo(settings, self.whisper, ("small", "medium", "large-v3", "turbo"), 13), compact=True)
+        setting(3, "GPU chips:", combo(settings, self.device, GPU_CHOICES, 22), compact=True)
         provider = combo(settings, self.engine, ("Ollama", "Gemini", "Custom AI"), 16)
         provider.bind("<<ComboboxSelected>>", self._engine_changed)
         setting(4, "Translation AI", provider)
         self.model_entry = track(ttk.Combobox(settings, textvariable=self.ollama_model, style="Song.TCombobox", width=13))
-        setting(5, "Model:", self.model_entry)
+        setting(5, "Model:", self.model_entry, compact=True)
         self.refresh_models = track(button(settings, "Refresh Ollama models", self._refresh_models))
         self.refresh_models.grid(row=6, column=1, sticky="ew", pady=(0, 5))
         track(button(settings, "Custom AI settings…", self._custom_settings)).grid(row=12, column=0, columnspan=2, sticky="ew")
-        setting(7, "Style:", combo(settings, self.mode, MODES, 13))
+        setting(7, "Style:", combo(settings, self.mode, MODES, 13), compact=True)
         label(settings, "✓  Preserve meaning & imagery", foreground=ACCENT).grid(
             row=8, column=0, columnspan=2, sticky="w", pady=(8, 5))
         self.translation_options = track(button(settings, "Translation options…", self._translation_options))

@@ -47,7 +47,8 @@ class SongTranslatorTab(ttk.Frame):
         self.ollama_model = tk.StringVar(value=saved.get("ollama_model", "qwen3-local:8b"))
         self.gemini_model = tk.StringVar(value=saved.get("gemini_model", cfg.get("gemini_text_model", "gemini-4-hydrogen")))
         self.mode = tk.StringVar(value=saved.get("mode", "Natural + Poetic"))
-        self.custom_prompt = str(saved.get("custom_prompt") or "")
+        self.ollama_prompt = str(saved.get("ollama_prompt", saved.get("custom_prompt")) or "")
+        self.gemini_prompt = str(saved.get("gemini_prompt", saved.get("custom_prompt")) or "")
         self.temperature = float(saved.get("temperature", 0.3))
         self.keep_names = bool(saved.get("keep_names", False))
         self.romanize = bool(saved.get("romanize", False))
@@ -453,11 +454,20 @@ class SongTranslatorTab(ttk.Frame):
         body.rowconfigure(2, weight=1)
         ttk.Label(body, text="Custom translation instructions", font=("Segoe UI Semibold", 14)).grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
-        ttk.Label(body, text="Custom prompt").grid(row=1, column=0, columnspan=2, sticky="w")
-        prompt = tk.Text(body, wrap="word", bg=FIELD, fg=FG, insertbackground=FG, height=5,
-                         relief="flat", padx=8, pady=8, font=("Myanmar Text", 11))
-        prompt.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(4, 8))
-        prompt.insert("1.0", self.custom_prompt)
+        ttk.Label(body, text="Extra instructions for each engine").grid(
+            row=1, column=0, columnspan=2, sticky="w")
+        editors = ttk.Notebook(body)
+        editors.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(4, 8))
+        def prompt_editor(label, value):
+            page = ttk.Frame(editors)
+            editors.add(page, text=label)
+            text = tk.Text(page, wrap="word", bg=FIELD, fg=FG, insertbackground=FG, height=5,
+                           relief="flat", padx=8, pady=8, font=("Myanmar Text", 11))
+            text.pack(fill="both", expand=True)
+            text.insert("1.0", value)
+            return text
+        ollama = prompt_editor("Ollama draft", self.ollama_prompt)
+        gemini = prompt_editor("Gemini translation / review", self.gemini_prompt)
         ttk.Label(body, text="Style").grid(row=3, column=0, sticky="w")
         mode = tk.StringVar(value=self.mode.get())
         ttk.Combobox(body, textvariable=mode, values=MODES, state="readonly").grid(row=3, column=1, sticky="ew")
@@ -475,7 +485,8 @@ class SongTranslatorTab(ttk.Frame):
         actions = ttk.Frame(body)
         actions.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         def reset():
-            prompt.delete("1.0", "end")
+            ollama.delete("1.0", "end")
+            gemini.delete("1.0", "end")
             mode.set("Natural + Poetic")
             temp.set("0.30")
             names.set(False)
@@ -489,11 +500,12 @@ class SongTranslatorTab(ttk.Frame):
                 messagebox.showerror("Translation options", "Temperature must be between 0 and 1.", parent=window)
                 return
             self.mode.set(mode.get())
-            self.custom_prompt = prompt.get("1.0", "end-1c").strip()
+            self.ollama_prompt = ollama.get("1.0", "end-1c").strip()[:4000]
+            self.gemini_prompt = gemini.get("1.0", "end-1c").strip()[:4000]
             self.temperature = value
             self.keep_names, self.romanize = names.get(), roman.get()
             saved = self.cfg.setdefault("song_translator", {})
-            saved.update(mode=self.mode.get(), custom_prompt=self.custom_prompt, temperature=value,
+            saved.update(mode=self.mode.get(), ollama_prompt=self.ollama_prompt, gemini_prompt=self.gemini_prompt, temperature=value,
                          keep_names=self.keep_names, romanize=self.romanize)
             self.save()
             window.destroy()
@@ -588,9 +600,9 @@ class SongTranslatorTab(ttk.Frame):
                   "language": LANGUAGES.get(self.language.get(), "auto"), "whisper": self.whisper.get(),
                   "device": self.device.get(), "engine": self.engine.get(), "model": model,
                   "env_path": self.env_path(), "gemini_model": self.gemini_model.get().strip(), "mode": self.mode.get(), "separate": self.separate.get(),
-                  "custom_prompt": self.custom_prompt, "temperature": self.temperature,
+                  "ollama_prompt": self.ollama_prompt, "gemini_prompt": self.gemini_prompt, "temperature": self.temperature,
                   "keep_names": self.keep_names, "romanize": self.romanize}
-        self.cfg["song_translator"] = {"custom_prompt": self.custom_prompt, "temperature": self.temperature,
+        self.cfg["song_translator"] = {"ollama_prompt": self.ollama_prompt, "gemini_prompt": self.gemini_prompt, "temperature": self.temperature,
             "keep_names": self.keep_names, "romanize": self.romanize, **{k: getattr(self, k).get() for k in
             ("language", "whisper", "device", "engine", "ollama_model", "gemini_model", "mode", "separate", "output_folder")}}
         self.save()
@@ -832,7 +844,7 @@ class SongTranslatorTab(ttk.Frame):
             config = {"engine": self.engine.get(),
                       "model": (self.gemini_model if self.engine.get() == "Gemini" else self.ollama_model).get(),
                       "env_path": self.env_path(), "temperature": self.temperature,
-                      "custom_prompt": self.custom_prompt, "keep_names": self.keep_names, "romanize": self.romanize}
+                      "ollama_prompt": self.ollama_prompt, "gemini_prompt": self.gemini_prompt, "keep_names": self.keep_names, "romanize": self.romanize}
             mode = self.mode.get()
             result = queue.Queue()
             retry_button.configure(state="disabled")

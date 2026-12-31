@@ -269,7 +269,8 @@ def apply_translation(rows, response):
 
 class Translator:
     def __init__(self, config):
-        self.instructions = str(config.get("custom_prompt") or "")[:4000]
+        prompt_key = "gemini_prompt" if config["engine"] == "Gemini" else "ollama_prompt"
+        self.instructions = str(config.get(prompt_key, config.get("custom_prompt")) or "")[:4000]
         self.keep_names = bool(config.get("keep_names", False))
         self.romanize = bool(config.get("romanize", False))
         self.temperature = max(0., min(1., float(config.get("temperature", .1))))
@@ -298,7 +299,10 @@ class Translator:
             from google.genai import types
             proxy = gemini_proxy()
             args = {"proxy": proxy} if proxy else {}
-            key = os.environ.get("GEMINI_API_KEY", "").strip()
+            key = (os.environ.get("GEMINI_API_KEY", "").strip()
+                   or next((os.environ[name].strip() for name in sorted(os.environ)
+                            if re.fullmatch(r"GEMINI_IMAGE_PROJECT_\d+_KEY", name)
+                            and os.environ[name].strip()), ""))
             if not key:
                 raise ValueError("GEMINI_API_KEY missing: check the Recap Gemini .env path.")
             self.client = genai.Client(api_key=key,

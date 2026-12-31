@@ -12,7 +12,7 @@ import time
 import tkinter as tk
 import wave
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import font as tkfont, filedialog, messagebox, ttk
 from uuid import uuid4
 
 from song_translator_worker import EVENT, GPU_CHOICES, MODES, export_srt, export_subtitled_mp4, export_text, extract_audio, custom_model_ids, waveform, readable_subtitles, import_myanmar_srt, srt_time, write_json, parse_time, Translator
@@ -248,6 +248,22 @@ class SongTranslatorTab(ttk.Frame):
                 slot.grid(row=row, column=1, sticky="ew", pady=5)
                 widget.place(in_=slot, relwidth=2/3, relheight=1)
                 widget.lift(slot)
+
+                def fit_choices():
+                    values = widget.cget("values")
+                    if not values:
+                        return
+                    popup = widget.tk.call("ttk::combobox::PopdownWindow", str(widget))
+                    font = tkfont.Font(root=widget, font=widget.tk.call(
+                        popup + ".f.l", "cget", "-font"))
+                    width = max(font.measure(value) for value in values) + 36
+                    width = min(width, widget.winfo_screenwidth())
+                    shift = min(0, widget.winfo_screenwidth() - widget.winfo_rootx() - width)
+                    ttk.Style(widget).configure(
+                        "Song.Fit.TCombobox",
+                        postoffset=(shift, 0, max(0, width-widget.winfo_width()), 0))
+
+                widget.configure(style="Song.Fit.TCombobox", postcommand=fit_choices)
             else:
                 widget.grid(row=row, column=1, sticky="ew", pady=5)
 

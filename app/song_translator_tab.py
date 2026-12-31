@@ -247,6 +247,7 @@ class SongTranslatorTab(ttk.Frame):
                 slot = tk.Frame(settings, bg=PANEL, height=widget.winfo_reqheight())
                 slot.grid(row=row, column=1, sticky="ew", pady=5)
                 widget.place(in_=slot, relwidth=2/3, relheight=1)
+                widget.lift(slot)
             else:
                 widget.grid(row=row, column=1, sticky="ew", pady=5)
 

@@ -368,6 +368,22 @@ def review_audio(path, rows):
         return buffer.getvalue()
 
 
+GEMINI_LYRIC_STYLE = (
+    "Proofread standard Unicode Myanmar spelling and combining marks. "
+    "Check သတ်ပုံ, အသတ် and vowel marks, especially similar-sounding words with different meanings. "
+    "Use natural phrase spacing, and use ၊ or ။ only where the phrasing needs a pause. "
+    "Keep proper names and intentional colloquial phrasing. Use short lines that fit each subtitle window. "
+    "Keep the source's emotional intensity, speaker, imagery and deliberate repetitions. "
+    "These invented examples illustrate register. Never copy their wording into unrelated lyrics. "
+    "For a man addressing his girlfriend: 'I still miss you' → 'မင်းကို လွမ်းနေတုန်းပဲ' "
+    "rather than 'သင့်ကို လွမ်းဆွတ်နေဆဲ ဖြစ်ပါသည်။' "
+    "For a woman addressing her boyfriend: 'I wish you were here' → 'နင် ဒီမှာ ရှိနေစေချင်တယ်'။ "
+    "For quiet sadness: 'The room feels empty tonight' → 'ဒီည အခန်းလေးက ဟာနေသလိုပဲ'။ "
+    "Do not turn sadness into despair, or add longing, promises, or imagery absent from the line. "
+    "Before returning JSON, check each line for spelling, natural Burmese, source meaning and consistent pronouns. "
+)
+
+
 def polish_rows(group, translator, mode, context, audio_path):
     draft = [{key: row[key] for key in ("id", "original", "translation", "start", "end")} for row in group]
     prompt = (
@@ -380,6 +396,8 @@ def polish_rows(group, translator, mode, context, audio_path):
         "Do not add verses, reconstruct missing lyrics or change line IDs. " + MODE_INSTRUCTIONS[mode] +
         ' Return JSON {"lines":[{"id":1,"translation":"...","uncertain":false}]}. '
     )
+    if translator.engine == "Gemini":
+        prompt += GEMINI_LYRIC_STYLE
     if translator.keep_names:
         prompt += "Keep artist and place names in their original script. "
     if translator.romanize:

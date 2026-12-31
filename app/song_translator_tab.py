@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from song_translator_worker import EVENT, GPU_CHOICES, MODES, export_srt, export_subtitled_mp4, export_text, extract_audio, waveform, readable_subtitles, import_myanmar_srt, srt_time, write_json, parse_time, Translator
 
+from recap_planner import GEMINI_MODEL_FALLBACK_CHAIN
 from ui_theme import BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER, SUCCESS, DANGER, ON_ACCENT
 LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese": "ja",
              "Korean": "ko", "Thai": "th", "Hindi": "hi", "Spanish": "es", "French": "fr",
@@ -424,7 +425,7 @@ class SongTranslatorTab(ttk.Frame):
         def sync(*_):
             model.configure(textvariable=ollama if engine.get() == "Ollama" else gemini,
                             postcommand=lambda: model.configure(values=self.installed_models)
-                            if engine.get() == "Ollama" else model.configure(values=()))
+                            if engine.get() == "Ollama" else model.configure(values=GEMINI_MODEL_FALLBACK_CHAIN))
             refresh.configure(state="normal" if engine.get() == "Ollama" else "disabled")
         refresh = ttk.Button(body, text="Refresh installed Ollama models", command=self._refresh_models)
         refresh.grid(row=3, column=1, sticky="ew", pady=6)
@@ -558,7 +559,8 @@ class SongTranslatorTab(ttk.Frame):
 
     def _engine_changed(self):
         gemini = self.engine.get() == "Gemini"
-        self.model_entry.configure(textvariable=self.gemini_model if gemini else self.ollama_model, values=())
+        self.model_entry.configure(textvariable=self.gemini_model if gemini else self.ollama_model,
+                                   values=GEMINI_MODEL_FALLBACK_CHAIN if gemini else self.installed_models)
         self.refresh_models.configure(state="disabled" if gemini else "normal")
 
     def _refresh_models(self):

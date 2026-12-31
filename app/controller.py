@@ -1335,8 +1335,17 @@ class App(tk.Tk):
         current = self.gemini_env.get().strip()
         initial = str(Path(current).parent) if current else str(ROOT_DIR.parent)
         p = filedialog.askopenfilename(title="Select .env containing GEMINI_API_KEY", initialdir=initial, filetypes=[("ENV", ".env"), ("All", "*.*")])
-        if p:
-            self.gemini_env.set(p)
+        if not p:
+            return
+        chosen = str(Path(p).resolve())
+        updated = {**self.cfg, "gemini_env_path": chosen}
+        try:
+            save_config(updated)
+        except OSError as exc:
+            messagebox.showerror("Gemini .env", f"Could not save the selected path: {exc}", parent=self)
+            return
+        self.cfg["gemini_env_path"] = chosen
+        self.gemini_env.set(chosen)
 
     def _manage_gemini_keys(self) -> None:
         """Edit three local Gemini project keys without manually editing .env."""

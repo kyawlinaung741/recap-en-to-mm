@@ -24,6 +24,35 @@ LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese"
              "Vietnamese": "vi", "Myanmar": "my", "Indonesian": "id", "Russian": "ru"}
 
 
+def protect_custom_key(value, *, decrypt=False):
+    """Store credentials using Windows DPAPI for the current user."""
+    import base64
+    import ctypes
+    from ctypes import wintypes
+
+    if not value:
+        return value
+    if os.name != "nt":
+        raise OSError("Remembering API keys requires Windows.")
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ctypes.c_void_p)]
+
+    raw = base64.b64decode(value, validate=True) if decrypt else value.encode("utf-8")
+    buffer = ctypes.create_string_buffer(raw)
+    source = Blob(len(raw), ctypes.addressof(buffer))
+    target = Blob()
+    library = ctypes.WinDLL("crypt32", use_last_error=True)
+    operation = library.CryptUnprotectData if decrypt else library.CryptProtectData
+    if not operation(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(target)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        result = ctypes.string_at(target.data, target.size)
+        return result.decode("utf-8") if decrypt else base64.b64encode(result).decode("ascii")
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(target.data))
+
+
 class SongTranslatorTab(ttk.Frame):
     def __init__(self, master, *, cfg, save, tool, jobs_dir, env_path, can_start):
         super().__init__(master, padding=8)
@@ -45,6 +74,10 @@ class SongTranslatorTab(ttk.Frame):
         self.installed_models = ()
         self.custom_models = ()
         self.custom_api_key = None
+        try:
+            self.custom_api_key = protect_custom_key(saved.get("custom_key_protected"), decrypt=True)
+        except (OSError, ValueError, TypeError):
+            pass
         self.custom_url = tk.StringVar(value=saved.get("custom_url", "http://127.0.0.1:1234/v1"))
         self.custom_model = tk.StringVar(value=saved.get("custom_model", ""))
         self.log_view = self.editor = None
@@ -590,16 +623,25 @@ class SongTranslatorTab(ttk.Frame):
         ttk.Label(body, text="OpenAI-compatible API URL (including /v1)").grid(row=1, column=0, columnspan=2, sticky="w")
         ttk.Entry(body, textvariable=url).grid(row=2, column=0, columnspan=2, sticky="ew", pady=8)
         key = tk.StringVar(value=self.custom_api_key or "")
-        ttk.Label(body, text="API key (optional, kept until the app closes)").grid(
+        ttk.Label(body, text="API key (optional)").grid(
             row=3, column=0, columnspan=2, sticky="w")
         ttk.Entry(body, textvariable=key, show="*").grid(
             row=4, column=0, columnspan=2, sticky="ew", pady=8)
 
         def connect():
-            self.custom_api_key = key.get().strip()
-            self.custom_url.set(url.get().strip().rstrip("/"))
+            entered = key.get().strip()
+            endpoint = url.get().strip().rstrip("/")
+            saved = self.cfg["song_translator"]
+            try:
+                saved["custom_key_protected"] = protect_custom_key(entered)
+            except OSError:
+                messagebox.showerror("Custom AI", "Could not securely save the API key.", parent=window)
+                return
+            self.custom_api_key = entered
+            if endpoint != self.custom_url.get():
+                self.custom_model.set("")
+            self.custom_url.set(endpoint)
             self.custom_models = ()
-            self.custom_model.set("")
             self.engine.set("Custom AI")
             self._engine_changed()
             window.destroy()

@@ -4,14 +4,14 @@ import subprocess
 import tempfile
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import colorchooser, messagebox, ttk
 
 from PIL import Image, ImageFilter, ImageTk
 
 from core import apply_production_overlays, ffmpeg_encoders, probe_video_size
 from preview_tools import probe_duration
 from song_translator_worker import run_media
-from subtitle_png import prepare
+from subtitle_png import prepare, style
 
 
 def open_review(tab, source):
@@ -49,6 +49,8 @@ def open_review(tab, source):
     original = None
     resizing = False
     strength = tk.IntVar(value=layout.get("blur_strength", 18))
+    subtitle = style(layout.get("subtitle"))
+    font_size = tk.IntVar(value=subtitle["size"])
 
     def bounds(region):
         x, y, w, h = (region[k] for k in ("x", "y", "w", "h"))
@@ -67,8 +69,8 @@ def open_review(tab, source):
         canvas.create_image(0, 0, image=photo, anchor="nw")
         cue = next((row["translation"] for row in tab.rows
                     if row["start"] <= time.get() < row["end"] and row["translation"]), "မြန်မာစာတန်း")
-        canvas.create_text(position[0]*pw, position[1]*ph, text=cue, fill="white",
-                           font=("Myanmar Text", 16), width=round(pw*.85), anchor="s", justify="center")
+        canvas.create_text(position[0]*pw, position[1]*ph, text=cue, fill=subtitle["color"],
+                           font=("Myanmar Text", -max(1, round(font_size.get()*scale))), width=round(pw*subtitle["width"]), anchor="s", justify="center")
         if mode.get() == "Blur":
             for index, region in enumerate(boxes):
                 x1, y1, x2, y2 = bounds(region)
@@ -160,7 +162,8 @@ def open_review(tab, source):
             redraw()
 
     def save():
-        layouts[key] = {"position": position, "blur_boxes": boxes, "blur_strength": strength.get()}
+        layouts[key] = {"position": position, "blur_boxes": boxes, "blur_strength": strength.get(),
+                        "subtitle": {"color": subtitle["color"], "size": font_size.get()}}
         dialog.destroy()
 
     canvas.bind("<ButtonPress-1>", start)
@@ -180,6 +183,23 @@ def open_review(tab, source):
     ttk.Scale(strength_row, from_=4, to=40, variable=strength,
               command=lambda _: redraw()).pack(side="left", fill="x", expand=True, padx=8)
     ttk.Label(strength_row, textvariable=strength, width=3).pack(side="left")
+    subtitle_row = ttk.Frame(dialog, padding=(8, 0, 8, 8))
+    subtitle_row.pack(fill="x")
+    swatch = tk.Label(subtitle_row, background=subtitle["color"], width=3)
+
+    def choose_color():
+        _, color = colorchooser.askcolor(color=subtitle["color"], parent=dialog)
+        if color:
+            subtitle["color"] = color
+            swatch.configure(background=color)
+            redraw()
+
+    ttk.Button(subtitle_row, text="Subtitle color…", command=choose_color).pack(side="left")
+    swatch.pack(side="left", padx=6)
+    ttk.Label(subtitle_row, text="Font size").pack(side="left", padx=(8, 0))
+    ttk.Scale(subtitle_row, from_=12, to=144, variable=font_size,
+              command=lambda _: redraw()).pack(side="left", fill="x", expand=True, padx=8)
+    ttk.Label(subtitle_row, textvariable=font_size, width=4).pack(side="left")
     dialog.after_idle(show_frame)
 
 
@@ -195,7 +215,8 @@ def export_reviewed_video(ffmpeg, ffprobe, source, target, rows, layout):
         raise ValueError("There are no Myanmar subtitle cues inside this video.")
     with tempfile.TemporaryDirectory(prefix="song-video-", dir=target.parent) as folder:
         work = Path(folder)
-        track = prepare(cues, {"position": layout["position"]}, frame, work, duration)
+        subtitle_style = {**layout.get("subtitle", {}), "position": layout["position"]}
+        track = prepare(cues, subtitle_style, frame, work, duration)
         encoders = ffmpeg_encoders(ffmpeg)
         encoder = next((name for name in ("h264_qsv", "h264_nvenc") if name in encoders), "libx264")
         video = apply_production_overlays(ffmpeg, source, work / "picture.mp4",

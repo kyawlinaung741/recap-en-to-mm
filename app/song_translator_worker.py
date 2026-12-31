@@ -519,7 +519,7 @@ def apply_translation(rows, response):
             row["flags"].append("Check Myanmar text")
 
 
-def custom_endpoint(url, env_path):
+def custom_endpoint(url, env_path, api_key=None):
     from urllib.parse import urlsplit
     from dotenv import dotenv_values
 
@@ -528,16 +528,16 @@ def custom_endpoint(url, env_path):
     if (info.scheme not in ("http", "https") or not info.hostname or info.username
             or info.password or info.query or info.fragment):
         raise ValueError("Enter an OpenAI-compatible API base URL, including /v1.")
-    key = (dotenv_values(env_path).get("SONG_CUSTOM_API_KEY") if env_path else None)
+    key = api_key if api_key is not None else (dotenv_values(env_path).get("SONG_CUSTOM_API_KEY") if env_path else None)
     if key and info.scheme != "https" and info.hostname not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError("Use HTTPS for a remote Custom AI server with an API key.")
     return url, {"Authorization": f"Bearer {key}"} if key else {}
 
 
-def custom_model_ids(url, env_path):
+def custom_model_ids(url, env_path, api_key=None):
     import requests
 
-    base, headers = custom_endpoint(url, env_path)
+    base, headers = custom_endpoint(url, env_path, api_key)
     response = requests.get(base + "/models", headers=headers, timeout=10, allow_redirects=False)
     response.raise_for_status()
     return sorted({item["id"] for item in response.json()["data"]
@@ -571,7 +571,9 @@ class Translator:
         elif self.engine == "Custom AI":
             import requests
             self.session = requests.Session()
-            self.base, self.custom_headers = custom_endpoint(config["custom_url"], config["env_path"])
+            self.base, self.custom_headers = custom_endpoint(
+                config["custom_url"], config["env_path"],
+                config.get("custom_api_key", os.environ.get("RECAP_CUSTOM_SESSION_KEY")))
         elif self.engine == "Gemini":
             from dotenv import load_dotenv
             load_dotenv(config["env_path"], override=True)

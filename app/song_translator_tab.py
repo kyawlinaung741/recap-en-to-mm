@@ -44,6 +44,7 @@ class SongTranslatorTab(ttk.Frame):
         self.log_lines = []
         self.installed_models = ()
         self.custom_models = ()
+        self.custom_api_key = None
         self.custom_url = tk.StringVar(value=saved.get("custom_url", "http://127.0.0.1:1234/v1"))
         self.custom_model = tk.StringVar(value=saved.get("custom_model", ""))
         self.log_view = self.editor = None
@@ -584,14 +585,18 @@ class SongTranslatorTab(ttk.Frame):
             self._refresh_models()
 
     def _custom_settings(self):
-        window, body = self._settings_window("Custom AI", 240)
+        window, body = self._settings_window("Custom AI", 280)
         url = tk.StringVar(value=self.custom_url.get())
         ttk.Label(body, text="OpenAI-compatible API URL (including /v1)").grid(row=1, column=0, columnspan=2, sticky="w")
         ttk.Entry(body, textvariable=url).grid(row=2, column=0, columnspan=2, sticky="ew", pady=8)
-        ttk.Label(body, text="Optional API key: SONG_CUSTOM_API_KEY in the selected .env",
-                  wraplength=390).grid(row=3, column=0, columnspan=2, sticky="w")
+        key = tk.StringVar(value=self.custom_api_key or "")
+        ttk.Label(body, text="API key (optional, kept until the app closes)").grid(
+            row=3, column=0, columnspan=2, sticky="w")
+        ttk.Entry(body, textvariable=key, show="*").grid(
+            row=4, column=0, columnspan=2, sticky="ew", pady=8)
 
         def connect():
+            self.custom_api_key = key.get().strip()
             self.custom_url.set(url.get().strip().rstrip("/"))
             self.custom_models = ()
             self.custom_model.set("")
@@ -599,15 +604,16 @@ class SongTranslatorTab(ttk.Frame):
             self._engine_changed()
             window.destroy()
 
-        ttk.Button(body, text="Save and load models", command=connect).grid(row=4, column=1, sticky="e", pady=8)
+        ttk.Button(body, text="Save and load models", command=connect).grid(row=5, column=1, sticky="e", pady=8)
 
     def _refresh_models(self):
         engine = self.engine.get()
         url, env_path = self.custom_url.get(), self.env_path()
+        api_key = self.custom_api_key
         def fetch():
             if engine == "Custom AI":
                 try:
-                    names = custom_model_ids(url, env_path)
+                    names = custom_model_ids(url, env_path, api_key)
                     self.events.put(dict(kind="custom_models", url=url, names=names))
                 except Exception as exc:
                     self.events.put(dict(kind="log", text=f"Custom AI model list failed: {type(exc).__name__}"))
@@ -754,6 +760,8 @@ class SongTranslatorTab(ttk.Frame):
         self.status.set("Starting worker…")
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
+        if config["engine"] == "Custom AI" and self.custom_api_key is not None:
+            env["RECAP_CUSTOM_SESSION_KEY"] = self.custom_api_key
         options = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
         try:
             self.proc = subprocess.Popen([sys.executable, "-u", str(Path(__file__).with_name("song_translator_worker.py")),
@@ -1028,6 +1036,7 @@ class SongTranslatorTab(ttk.Frame):
             config = {"engine": self.engine.get(),
                       "model": self._selected_model().get(),
                       "env_path": self.env_path(), "custom_url": self.custom_url.get(), "temperature": self.temperature,
+                      "custom_api_key": self.custom_api_key,
                       "ollama_prompt": self.ollama_prompt, "gemini_prompt": self.gemini_prompt, "keep_names": self.keep_names, "romanize": self.romanize}
             mode = self.mode.get()
             result = queue.Queue()

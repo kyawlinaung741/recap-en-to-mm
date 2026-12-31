@@ -15,7 +15,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from uuid import uuid4
 
-from song_translator_worker import EVENT, GPU_CHOICES, MODES, export_srt, export_subtitled_mp4, export_text, extract_audio, waveform, align_subtitle_times, srt_time, write_json, parse_time, Translator
+from song_translator_worker import EVENT, GPU_CHOICES, MODES, export_srt, export_subtitled_mp4, export_text, extract_audio, waveform, readable_subtitles, import_myanmar_srt, srt_time, write_json, parse_time, Translator
 
 from ui_theme import BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER, SUCCESS, DANGER, ON_ACCENT
 LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese": "ja",
@@ -163,8 +163,10 @@ class SongTranslatorTab(ttk.Frame):
         center.grid(row=0, column=1, sticky="nsew")
         center.columnconfigure(0, weight=1)
         center.rowconfigure(1, weight=1)
-        right = panel(workspace, padx=10, pady=10)
-        right.grid(row=0, column=2, sticky="ns", padx=(7, 0))
+        sidebar = ttk.Panedwindow(workspace, orient="vertical")
+        sidebar.grid(row=0, column=2, sticky="nsew", padx=(7, 0))
+        right = panel(sidebar, padx=10, pady=10)
+        sidebar.add(right, weight=1)
         right.columnconfigure(0, weight=1, minsize=218)
         right.rowconfigure(5, weight=1)
 
@@ -278,6 +280,7 @@ class SongTranslatorTab(ttk.Frame):
         table_tools.grid(row=2, column=0, sticky="ew", pady=(5, 0))
         self.line_hint = ttk.Label(table_tools, text="Double-click a lyric to edit", style="Song.Muted.TLabel")
         self.line_hint.pack(side="left", fill="x", expand=True)
+        button(table_tools, "Import SRT", self._import_srt).pack(side="right", padx=4)
         button(table_tools, "Video review", self._video_review).pack(side="right", padx=4)
         self.edit_btn = button(table_tools, "Edit selected line", self._edit_selected, state="disabled")
         self.edit_btn.pack(side="right")
@@ -300,18 +303,21 @@ class SongTranslatorTab(ttk.Frame):
                         command=self._refresh_table, style="Song.TCheckbutton").grid(row=6, column=0, sticky="w")
         self.review = ttk.Label(right, text="No transcript", style="Song.Muted.TLabel")
         self.review.grid(row=7, column=0, sticky="w", pady=(4, 6))
-        label(right, "Run log").grid(row=8, column=0, sticky="w", pady=(6, 4))
-        log_panel = tk.Frame(right, bg=PANEL)
-        log_panel.grid(row=9, column=0, sticky="nsew")
-        right.rowconfigure(9, weight=2)
+        logs = panel(sidebar, padx=10, pady=8)
+        sidebar.add(logs, weight=1)
+        logs.columnconfigure(0, weight=1)
+        logs.rowconfigure(1, weight=1)
+        label(logs, "Run log · Drag divider to resize").grid(row=0, column=0, sticky="w", pady=(0, 4))
+        log_panel = tk.Frame(logs, bg=PANEL)
+        log_panel.grid(row=1, column=0, sticky="nsew")
         self.log_view = tk.Text(log_panel, width=23, height=5, bg=FIELD, fg=FG,
                                 wrap="word", font=("Consolas", 9), state="disabled")
         scroll = ttk.Scrollbar(log_panel, command=self.log_view.yview)
         scroll.pack(side="right", fill="y")
         self.log_view.configure(yscrollcommand=scroll.set)
         self.log_view.pack(side="left", fill="both", expand=True)
-        actions = ttk.Frame(right)
-        actions.grid(row=10, column=0, sticky="ew", pady=(4, 0))
+        actions = ttk.Frame(logs)
+        actions.grid(row=2, column=0, sticky="ew", pady=(4, 0))
         button(actions, "Copy", self._copy_log).pack(side="left")
         button(actions, "Save log…", self._save_log).pack(side="left", padx=(4, 0))
 
@@ -998,20 +1004,46 @@ class SongTranslatorTab(ttk.Frame):
             except OSError as exc:
                 messagebox.showerror("Save log", str(exc), parent=self)
 
+    def _import_srt(self):
+        if self.busy:
+            return
+        if not self.duration:
+            messagebox.showinfo("Import SRT", "Select the matching media and wait for preview first.", parent=self)
+            return
+        path = filedialog.askopenfilename(parent=self, filetypes=[("Subtitle", "*.srt")])
+        if not path:
+            return
+        try:
+            rows = import_myanmar_srt(Path(path).read_text(encoding="utf-8-sig"))
+            readable_subtitles(rows, self.duration)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Import SRT", str(exc), parent=self)
+            return
+        if self.rows and not messagebox.askyesno("Import SRT", "Replace the current subtitle table?", parent=self):
+            return
+        self.folder = self.jobs_dir / "songs" / uuid4().hex
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.selected_id = None
+        self.review_only.set(False)
+        self.rows = rows
+        self._refresh_table()
+        self._set_running(False)
+        self.status.set(f"Imported {len(rows)} Myanmar subtitles")
+
     def _export(self, fmt):
         if not self.rows or self.busy:
             return
+        export_rows = self.rows
         if fmt in ("srt", "mp4"):
             try:
-                checked = align_subtitle_times(self.rows, self.duration)
+                checked = readable_subtitles(self.rows, self.duration)
             except ValueError as exc:
                 messagebox.showerror("Subtitle timing", str(exc), parent=self)
                 return
             changed = sum((old["start"], old["end"]) != (new["start"], new["end"])
                           for old, new in zip(self.rows, checked))
-            self.rows = checked
-            self._refresh_table()
-            self._log(f"Pre-export subtitle timing checked: {len(checked)} cues, {changed} adjusted.")
+            export_rows = checked
+            self._log(f"Subtitle readability: {len(self.rows)} → {len(checked)} cues; {changed} timing differences.")
         if any(not r["translation"].strip() or r["flags"] for r in self.rows):
             if not messagebox.askyesno("Review", "Some lines are untranslated or flagged. Export anyway?"):
                 return
@@ -1025,7 +1057,7 @@ class SongTranslatorTab(ttk.Frame):
                                             initialfile=Path(self.source.get()).stem + "_my." + fmt,
                                             filetypes=[(fmt.upper(), "*." + fmt)])
         if path and fmt == "mp4":
-            self._export_mp4(Path(path))
+            self._export_mp4(Path(path), export_rows)
             return
         if path:
             try:
@@ -1034,8 +1066,8 @@ class SongTranslatorTab(ttk.Frame):
                 original = target.with_name(target.stem + "_original" + target.suffix)
                 if original.exists() and not messagebox.askyesno("Export", f"Replace {original.name}?"):
                     return
-                target.write_text(writer(self.rows), encoding="utf-8")
-                original.write_text(writer(self.rows, "original"), encoding="utf-8")
+                target.write_text(writer(export_rows), encoding="utf-8")
+                original.write_text(writer(export_rows, "original"), encoding="utf-8")
                 self.output_folder.set(str(target.parent))
                 self.cfg.setdefault("song_translator", {})["output_folder"] = str(target.parent)
                 self.save()
@@ -1051,8 +1083,8 @@ class SongTranslatorTab(ttk.Frame):
             return
         open_review(self, source)
 
-    def _export_mp4(self, path):
-        rows = [dict(row) for row in self.rows if row["translation"].strip()]
+    def _export_mp4(self, path, export_rows=None):
+        rows = [dict(row) for row in (self.rows if export_rows is None else export_rows) if row["translation"].strip()]
         if not rows:
             messagebox.showerror("Export MP4", "There are no Myanmar subtitles to export.")
             return

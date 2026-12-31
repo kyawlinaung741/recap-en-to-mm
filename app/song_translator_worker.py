@@ -102,6 +102,62 @@ def align_subtitle_times(rows, duration):
     return checked
 
 
+def import_myanmar_srt(text):
+    rows = []
+    timing = re.compile(r"(\d{2,}:\d{2}:\d{2}[,.]\d{3})\s+-->\s+(\d{2,}:\d{2}:\d{2}[,.]\d{3})(?:\s+.*)?")
+    for block in re.split(r"\n[ \t]*\n", text.replace("\r\n", "\n").strip()):
+        lines = block.splitlines()
+        if lines and lines[0].strip().isdigit():
+            lines = lines[1:]
+        match = timing.fullmatch(lines[0].strip()) if lines else None
+        caption = "\n".join(lines[1:]).strip()
+        if not match or not caption:
+            raise ValueError(f"Invalid SRT cue {len(rows) + 1}.")
+        start, end = map(parse_time, match.groups())
+        if end <= start:
+            raise ValueError(f"SRT cue {len(rows) + 1} ends before it starts.")
+        rows.append(dict(id=len(rows)+1, start=start, end=end, original="",
+                         translation=caption, flags=[]))
+    return rows
+
+
+def readable_subtitles(rows, duration):
+    """Group brief fragments and use nearby silence for reading time."""
+    checked = align_subtitle_times(rows, duration)
+
+    def reading_time(cue):
+        letters = sum(c.isalpha() for c in cue["translation"])
+        return min(4., max(1.2, letters / 12))
+
+    def can_join(left, right):
+        return (not any(c.get("manual_timing") or not c["translation"].strip() for c in (left, right))
+                and right["start"] - left["end"] <= .15
+                and right["end"] - left["start"] <= 6.
+                and (left["end"] - left["start"] < 1.5 or right["end"] - right["start"] < 1.5)
+                and not left["translation"].rstrip().endswith(("။", ".", "!", "?")))
+
+    result = []
+    for cue in checked:
+        if result and can_join(result[-1], cue):
+            left = result[-1]
+            left["end"] = cue["end"]
+            left["word_timing"] = [left["start"], left["end"]]
+            for field in ("original", "translation"):
+                left[field] = " ".join(filter(None, (left[field].strip(), cue[field].strip())))
+            left["flags"] = list(dict.fromkeys(left["flags"] + cue["flags"]))
+        else:
+            result.append(cue)
+
+    for index, cue in enumerate(result):
+        if not cue["translation"].strip() or cue.get("manual_timing"):
+            continue
+        next_start = result[index+1]["start"] if index+1 < len(result) else duration
+        end = round(min(next_start, cue["end"] + .65, cue["start"] + reading_time(cue)), 3)
+        if end > cue["end"]:
+            cue["end"] = end
+    return result
+
+
 def export_text(rows, field="translation"):
     return "\n".join(str(r.get(field, "")).strip() for r in rows) + "\n"
 
@@ -514,7 +570,7 @@ GEMINI_LYRIC_STYLE = (
     "Proofread standard Unicode Myanmar spelling and combining marks. "
     "Check သတ်ပုံ, အသတ် and vowel marks, especially similar-sounding words with different meanings. "
     "Use natural phrase spacing, and use ၊ or ။ only where the phrasing needs a pause. "
-    "Keep proper names and intentional colloquial phrasing. Use short lines that fit each subtitle window. "
+    "Keep proper names and intentional colloquial phrasing. Use short lines that fit each subtitle window. For tight windows, compress wording while preserving meaning and emotion. "
     "Keep the source's emotional intensity, speaker, imagery and deliberate repetitions. "
     "These invented examples illustrate register. Never copy their wording into unrelated lyrics. "
     "For a man addressing his girlfriend: 'I still miss you' → 'မင်းကို လွမ်းနေတုန်းပဲ' "

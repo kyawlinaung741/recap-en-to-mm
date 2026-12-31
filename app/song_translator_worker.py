@@ -339,9 +339,39 @@ class Translator:
                     emit("log", text=f"Ollama {type(exc).__name__}; retry {attempt}/2 in {delay}s.")
                     time.sleep(delay)
         contents = prompt if audio is None else [prompt, self.types.Part.from_bytes(data=audio, mime_type="audio/wav")]
-        response = self.client.models.generate_content(model=self.model, contents=contents,
-            config=self.types.GenerateContentConfig(temperature=self.temperature, response_mime_type="application/json"))
-        return parse_json(response.text)
+        from httpx import TransportError
+        from recap_planner import GEMINI_MODEL_FALLBACK_CHAIN
+
+        candidates = dict.fromkeys((self.model, *GEMINI_MODEL_FALLBACK_CHAIN))
+        # Keep using the last working model during a run so every batch does
+        # not have to wait for the same unavailable model again.
+        preferred = getattr(self, "_working_gemini_models", {}).get(audio is not None)
+        order = list(dict.fromkeys(([preferred] if preferred else []) + list(candidates)))
+        last_error = None
+        for model in order:
+            try:
+                response = self.client.models.generate_content(model=model, contents=contents,
+                    config=self.types.GenerateContentConfig(
+                        temperature=self.temperature, response_mime_type="application/json"))
+                result = parse_json(response.text)
+            except TransportError as exc:
+                last_error = exc
+                emit("log", text=f"Gemini {model}: {type(exc).__name__}; trying fallback.")
+                continue
+            except Exception as exc:
+                code = getattr(exc, "code", None)
+                if code not in (400, 403, 404, 408, 415, 429, 500, 502, 503, 504):
+                    raise
+                last_error = exc
+                emit("log", text=f"Gemini {model}: HTTP {code}; trying fallback.")
+                continue
+            if not hasattr(self, "_working_gemini_models"):
+                self._working_gemini_models = {}
+            self._working_gemini_models[audio is not None] = model
+            if model != (preferred or self.model):
+                emit("log", text=f"Gemini fallback active: {model}")
+            return result
+        raise last_error
 
 
 def batches(rows, limit=8, chars=1300):

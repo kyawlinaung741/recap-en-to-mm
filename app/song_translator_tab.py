@@ -70,6 +70,7 @@ class SongTranslatorTab(ttk.Frame):
         self.play_end = 0.
         self.selected_id = None
         self.closed = False
+        self._log_restore_job = None
         self._build()
         self._pump_job = self.after(100, self._pump)
         for key in ("output_folder", "language", "whisper", "device", "engine",
@@ -321,6 +322,7 @@ class SongTranslatorTab(ttk.Frame):
         sidebar.add(logs, weight=1)
 
         def restore_log_size(_event):
+            self._log_restore_job = None
             fraction = self.cfg["song_translator"].get("log_divider")
             if isinstance(fraction, (int, float)):
                 sidebar.sashpos(0, round(sidebar.winfo_height() * fraction))
@@ -331,7 +333,11 @@ class SongTranslatorTab(ttk.Frame):
                 self.cfg["song_translator"]["log_divider"] = sidebar.sashpos(0) / height
                 self._save_song_preferences()
 
-        sidebar.bind("<Map>", lambda _: sidebar.after_idle(restore_log_size, None), add="+")
+        def schedule_log_restore(_event):
+            if not self.closed and self._log_restore_job is None:
+                self._log_restore_job = self.after_idle(restore_log_size, None)
+
+        sidebar.bind("<Map>", schedule_log_restore, add="+")
         sidebar.bind("<ButtonRelease-1>", save_log_size, add="+")
         logs.columnconfigure(0, weight=1)
         logs.rowconfigure(1, weight=1)
@@ -1215,12 +1221,18 @@ class SongTranslatorTab(ttk.Frame):
             except (ImportError, RuntimeError):
                 pass
 
+    def destroy(self):
+        self.shutdown()
+        super().destroy()
+
     def shutdown(self):
+        if self.closed:
+            return
         self.closed = True
-        try:
-            self.after_cancel(self._pump_job)
-        except (AttributeError, tk.TclError):
-            pass
+        for job in (getattr(self, "_pump_job", None), self._log_restore_job):
+            if job is not None:
+                self.after_cancel(job)
+        self._pump_job = self._log_restore_job = None
         self._stop_audio()
         if self.preview_audio:
             self.preview_audio.unlink(missing_ok=True)

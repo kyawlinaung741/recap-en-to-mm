@@ -29,7 +29,8 @@ def open_review(tab, source):
     layouts = getattr(tab, "video_review_layout", {})
     tab.video_review_layout = layouts
     key = str(source.resolve())
-    layout = layouts.get(key, {"position": [.5, .90], "blur_boxes": []})
+    layout = layouts.get(key, tab.cfg["song_translator"].get("video_review_defaults",
+                         {"position": [.5, .90], "blur_boxes": []}))
     position = list(layout["position"])
     boxes = [dict(box) for box in layout["blur_boxes"]]
     dialog = tk.Toplevel(tab)
@@ -164,6 +165,8 @@ def open_review(tab, source):
     def save():
         layouts[key] = {"position": position, "blur_boxes": boxes, "blur_strength": strength.get(),
                         "subtitle": {"color": subtitle["color"], "size": font_size.get()}}
+        tab.cfg["song_translator"]["video_review_defaults"] = {**layouts[key], "blur_boxes": []}
+        tab._save_song_preferences()
         dialog.destroy()
 
     canvas.bind("<ButtonPress-1>", start)

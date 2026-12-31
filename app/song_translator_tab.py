@@ -28,7 +28,8 @@ class SongTranslatorTab(ttk.Frame):
         super().__init__(master, padding=8)
         self.cfg, self.save, self.tool, self.jobs_dir = cfg, save, tool, jobs_dir
         self.env_path, self.can_start = env_path, can_start
-        saved = cfg.get("song_translator") or {}
+        saved = cfg.setdefault("song_translator", {})
+        self.video_review_layout = saved.setdefault("video_review_layout", {})
         self.source = tk.StringVar()
         self.preview_token = None
         self.preview_audio = None
@@ -71,6 +72,19 @@ class SongTranslatorTab(ttk.Frame):
         self.closed = False
         self._build()
         self._pump_job = self.after(100, self._pump)
+        for key in ("output_folder", "language", "whisper", "device", "engine",
+                    "ollama_model", "gemini_model", "mode", "separate"):
+            getattr(self, key).trace_add("write", lambda *_, setting=key: self._remember_setting(setting))
+
+    def _remember_setting(self, setting):
+        self.cfg["song_translator"][setting] = getattr(self, setting).get()
+        self._save_song_preferences()
+
+    def _save_song_preferences(self):
+        try:
+            self.save()
+        except OSError as exc:
+            self._log(f"Could not save Song Translator settings: {exc}")
 
     @property
     def busy(self):
@@ -305,6 +319,20 @@ class SongTranslatorTab(ttk.Frame):
         self.review.grid(row=7, column=0, sticky="w", pady=(4, 6))
         logs = panel(sidebar, padx=10, pady=8)
         sidebar.add(logs, weight=1)
+
+        def restore_log_size(_event):
+            fraction = self.cfg["song_translator"].get("log_divider")
+            if isinstance(fraction, (int, float)):
+                sidebar.sashpos(0, round(sidebar.winfo_height() * fraction))
+
+        def save_log_size(_event):
+            height = sidebar.winfo_height()
+            if height > 1:
+                self.cfg["song_translator"]["log_divider"] = sidebar.sashpos(0) / height
+                self._save_song_preferences()
+
+        sidebar.bind("<Map>", lambda _: sidebar.after_idle(restore_log_size, None), add="+")
+        sidebar.bind("<ButtonRelease-1>", save_log_size, add="+")
         logs.columnconfigure(0, weight=1)
         logs.rowconfigure(1, weight=1)
         label(logs, "Run log · Drag divider to resize").grid(row=0, column=0, sticky="w", pady=(0, 4))
@@ -653,9 +681,9 @@ class SongTranslatorTab(ttk.Frame):
                   "env_path": self.env_path(), "gemini_model": self.gemini_model.get().strip(), "mode": self.mode.get(), "separate": self.separate.get(),
                   "ollama_prompt": self.ollama_prompt, "gemini_prompt": self.gemini_prompt, "temperature": self.temperature,
                   "keep_names": self.keep_names, "romanize": self.romanize}
-        self.cfg["song_translator"] = {"ollama_prompt": self.ollama_prompt, "gemini_prompt": self.gemini_prompt, "temperature": self.temperature,
+        self.cfg["song_translator"].update({"ollama_prompt": self.ollama_prompt, "gemini_prompt": self.gemini_prompt, "temperature": self.temperature,
             "keep_names": self.keep_names, "romanize": self.romanize, **{k: getattr(self, k).get() for k in
-            ("language", "whisper", "device", "engine", "ollama_model", "gemini_model", "mode", "separate", "output_folder")}}
+            ("language", "whisper", "device", "engine", "ollama_model", "gemini_model", "mode", "separate", "output_folder")}})
         self.save()
         config_file = self.folder / "settings.json"
         write_json(config_file, config)

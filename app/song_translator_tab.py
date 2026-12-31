@@ -15,7 +15,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from uuid import uuid4
 
-from song_translator_worker import EVENT, MODES, export_srt, export_subtitled_mp4, export_text, extract_audio, waveform, srt_time, write_json, parse_time, Translator
+from song_translator_worker import EVENT, MODES, export_srt, export_subtitled_mp4, export_text, extract_audio, waveform, align_subtitle_times, srt_time, write_json, parse_time, Translator
 
 from ui_theme import BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER, SUCCESS, DANGER, ON_ACCENT
 LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese": "ja",
@@ -884,6 +884,8 @@ class SongTranslatorTab(ttk.Frame):
                 messagebox.showerror("Timing", str(exc), parent=window)
                 return
             previous = row.copy()
+            if (begin, finish) != (row["start"], row["end"]):
+                row["manual_timing"] = True
             row.update(original=a, translation=b, start=begin, end=finish, flags=[])
             if roman_text is not None:
                 row["romanization"] = roman_text.get().strip()
@@ -999,6 +1001,17 @@ class SongTranslatorTab(ttk.Frame):
     def _export(self, fmt):
         if not self.rows or self.busy:
             return
+        if fmt in ("srt", "mp4"):
+            try:
+                checked = align_subtitle_times(self.rows, self.duration)
+            except ValueError as exc:
+                messagebox.showerror("Subtitle timing", str(exc), parent=self)
+                return
+            changed = sum((old["start"], old["end"]) != (new["start"], new["end"])
+                          for old, new in zip(self.rows, checked))
+            self.rows = checked
+            self._refresh_table()
+            self._log(f"Pre-export subtitle timing checked: {len(checked)} cues, {changed} adjusted.")
         if any(not r["translation"].strip() or r["flags"] for r in self.rows):
             if not messagebox.askyesno("Review", "Some lines are untranslated or flagged. Export anyway?"):
                 return

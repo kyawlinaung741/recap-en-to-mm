@@ -73,6 +73,33 @@ def parse_time(text):
     return hours * 3600 + minutes * 60 + seconds
 
 
+def align_subtitle_times(rows, duration):
+    """Use source-word anchors when available and keep hand-edited starts."""
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError("Audio duration unavailable for subtitle timing check.")
+    checked = []
+    for row in rows:
+        cue = dict(row)
+        start, end = cue["start"], cue["end"]
+        if not cue.get("manual_timing") and cue.get("word_timing"):
+            start, end = cue["word_timing"]
+        if not (math.isfinite(start) and math.isfinite(end)):
+            raise ValueError(f"Invalid timestamp for subtitle {cue['id']}.")
+        cue["start"], cue["end"] = (round(max(0., min(duration, value)), 3)
+                                     for value in (start, end))
+        if cue["end"] <= cue["start"]:
+            raise ValueError(f"Subtitle {cue['id']} has no valid time inside the audio.")
+        checked.append(cue)
+    checked.sort(key=lambda cue: cue["start"])
+    for left, right in zip(checked, checked[1:]):
+        if left["end"] <= right["start"]:
+            continue
+        if left.get("manual_timing") or right["start"] <= left["start"]:
+            raise ValueError(f"Subtitles {left['id']} and {right['id']} overlap. Check their timing.")
+        left["end"] = right["start"]
+    return checked
+
+
 def export_text(rows, field="translation"):
     return "\n".join(str(r.get(field, "")).strip() for r in rows) + "\n"
 
@@ -225,12 +252,13 @@ def transcribe_song(path, model, language, device, duration):
                     phrases = [(start, end, text)]
                     flags.append("Check subtitle onset: no word timestamps")
                 for phrase_start, phrase_end, phrase in phrases:
-                    cue_start = max(0., phrase_start, rows[-1]["end"] if rows else 0.)
+                    cue_start = max(0., phrase_start)
                     cue_end = min(duration, phrase_end)
                     if round(cue_end, 3) <= round(cue_start, 3):
                         continue
                     rows.append({"id": len(rows)+1, "start": round(cue_start, 3), "end": round(cue_end, 3),
                                  "original": phrase, "translation": "", "flags": list(flags),
+                                 "word_timing": [phrase_start, phrase_end] if seg.words and "Check subtitle onset: no word timestamps" not in flags else None,
                                  "avg_logprob": getattr(seg, "avg_logprob", None)})
                 emit("progress", percent=20 + min(30, 30*end/max(duration, 1)), text="Transcribing")
             return rows, str(info.language)
@@ -575,6 +603,8 @@ def main(config):
         data = {"language": language, "context": context, "rows": rows, **details}
         write_json(result_path, data)
         emit("result", path=str(result_path))
+    rows = align_subtitle_times(rows, duration)
+    emit("log", text=f"Initial subtitle timing checked: {len(rows)} cues.")
     checkpoint("")
     emit("progress", percent=52, text="Analyzing song context")
     translate_rows(rows, translator, config["mode"],

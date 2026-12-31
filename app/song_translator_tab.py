@@ -167,20 +167,18 @@ class SongTranslatorTab(ttk.Frame):
             row=1, column=5, sticky="ew", pady=(10, 0), padx=(0, 8))
         track(button(top, "Browse…", self._browse_output)).grid(row=1, column=6, sticky="ew", pady=(10, 0))
 
-        workspace = tk.Frame(self, bg=BG)
+        workspace = ttk.Panedwindow(self, orient="horizontal")
         workspace.grid(row=1, column=0, sticky="nsew")
-        workspace.columnconfigure(1, weight=1)
-        workspace.rowconfigure(0, weight=1)
         left = panel(workspace, padx=10, pady=10)
-        left.grid(row=0, column=0, sticky="ns", padx=(0, 7))
+        workspace.add(left, weight=0)
         left.columnconfigure(0, weight=1)
         left.rowconfigure(0, weight=1)
         center = panel(workspace, padx=7, pady=7)
-        center.grid(row=0, column=1, sticky="nsew")
+        workspace.add(center, weight=1)
         center.columnconfigure(0, weight=1)
         center.rowconfigure(1, weight=1)
         sidebar = ttk.Panedwindow(workspace, orient="vertical")
-        sidebar.grid(row=0, column=2, sticky="nsew", padx=(7, 0))
+        workspace.add(sidebar, weight=0)
         right = panel(sidebar, padx=10, pady=10)
         sidebar.add(right, weight=1)
         right.columnconfigure(0, weight=1, minsize=218)
@@ -237,6 +235,18 @@ class SongTranslatorTab(ttk.Frame):
             row=11, column=0, columnspan=2, sticky="ew", pady=(3, 4))
         self._engine_changed()
 
+        def scroll_options(event):
+            if settings_scroll.winfo_ismapped():
+                steps = max(1, abs(event.delta) // 120)
+                settings_canvas.yview_scroll(-steps if event.delta > 0 else steps, "units")
+            return "break"
+
+        children = [settings_canvas, settings_scroll]
+        while children:
+            widget = children.pop()
+            widget.bind("<MouseWheel>", scroll_options)
+            children.extend(widget.winfo_children())
+
         self.start_btn = ttk.Button(left, text="START TRANSLATION", style="Song.Start.TButton", command=self._start)
         self.start_btn.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(10, 7))
         self.stop_btn = button(left, "STOP", self._stop, state="disabled")
@@ -272,24 +282,20 @@ class SongTranslatorTab(ttk.Frame):
         table_box.grid(row=1, column=0, sticky="nsew")
         table_box.rowconfigure(0, weight=1)
         table_box.columnconfigure(0, weight=1)
-        self.table = ttk.Treeview(table_box, columns=("number", "time", "original", "translation"),
-                                  show="headings", selectmode="browse", style="Song.Treeview")
-        self.table.tag_configure("flag", foreground=FG, background=BG)
-        self.table.tag_configure("alternate", background=BG)
-        for key, text, width, minwidth in (("number", "#", 40, 32), ("time", "Time", 124, 96),
-                                          ("original", "Original lyrics", 205, 125),
-                                          ("translation", "Myanmar translation", 235, 135)):
-            self.table.heading(key, text=text, anchor="center" if key == "number" else "w")
-            self.table.column(key, width=width, minwidth=minwidth,
-                              anchor="center" if key == "number" else "w",
-                              stretch=key in ("original", "translation"))
+        self.table = tk.Text(table_box, wrap="word", width=1, height=8, bg=FIELD, fg=FG,
+                             font=("Myanmar Text", 11), relief="flat", padx=10, pady=6,
+                             cursor="arrow", state="disabled")
         self.table.grid(row=0, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(table_box, orient="vertical", command=self.table.yview, style="Song.Vertical.TScrollbar")
         scroll.grid(row=0, column=1, sticky="ns")
-        horizontal = ttk.Scrollbar(table_box, orient="horizontal", command=self.table.xview, style="Song.Horizontal.TScrollbar")
-        horizontal.grid(row=1, column=0, sticky="ew")
-        self.table.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
-        self.table.bind("<<TreeviewSelect>>", self._select)
+        self.table.configure(yscrollcommand=scroll.set)
+        self.table.tag_configure("caption_time", foreground=MUTED, spacing1=8)
+        self.table.tag_configure("myanmar", spacing3=8)
+        self.table.tag_configure("picked", background=BORDER)
+        self.table.tag_configure("playing", background=ACCENT, foreground=ON_ACCENT)
+        self.visible_lyrics = {}
+        self.active_lyric = None
+        self.table.bind("<Button-1>", self._pick_lyric)
         self.table.bind("<Double-1>", self._edit_at_pointer)
         self.table.bind("<Return>", lambda _: self._edit_selected())
         table_tools = tk.Frame(center, bg=PANEL)
@@ -830,38 +836,62 @@ class SongTranslatorTab(ttk.Frame):
         self._refresh_table()
 
     def _refresh_table(self):
-        previous = str(self.selected_id) if self.selected_id is not None else None
-        self.table.delete(*self.table.get_children())
+        self.table.configure(state="normal")
+        self.table.delete("1.0", "end")
+        if self.visible_lyrics:
+            self.table.tag_delete(*(f"cue_{cue_id}" for cue_id in self.visible_lyrics))
+        self.visible_lyrics.clear()
+        self.active_lyric = None
         for i, row in enumerate(self.rows):
             if self.review_only.get() and not row["flags"] and row["translation"].strip():
                 continue
-            flagged = bool(row["flags"]) or not row["translation"].strip()
-            self.table.insert("", "end", iid=str(row["id"]), values=(
-                i + 1, self._short_clock(row["start"]) + " – " + self._short_clock(row["end"]),
-                row["original"], row["translation"]),
-                tags=("flag",) if flagged else ("alternate",) if i % 2 else ())
+            cue_id = row["id"]
+            self.visible_lyrics[cue_id] = row
+            tag = f"cue_{cue_id}"
+            start, end = (self._short_clock(row[key]) for key in ("start", "end"))
+            self.table.insert("end", f"{i + 1}   {start} – {end}\n", (tag, "caption_time"))
+            if row["original"]:
+                self.table.insert("end", row["original"] + "\n", (tag,))
+            self.table.insert("end", (row["translation"] or "…") + "\n", (tag, "myanmar"))
+        self.table.configure(state="disabled")
         self.review.configure(text=f"{len(self.rows)} lines • {sum(bool(r['flags']) or not r['translation'].strip() for r in self.rows)} uncertain")
-        if previous and self.table.exists(previous):
-            self.table.selection_set(previous)
-        else:
+        if self.selected_id not in self.visible_lyrics:
             self.selected_id = None
         self._select()
+        self._follow_lyrics(self._position())
 
     def _select(self, _=None):
-        selection = self.table.selection()
-        self.selected_id = int(selection[0]) if selection else None
-        row = next((r for r in self.rows if r["id"] == self.selected_id), None)
+        row = self.visible_lyrics.get(self.selected_id)
+        self.table.tag_remove("picked", "1.0", "end")
+        if row:
+            self.table.tag_add("picked", *self.table.tag_ranges(f"cue_{self.selected_id}"))
         self.edit_btn.configure(state="normal" if row is not None and not self.busy else "disabled")
         self.play_line_button.configure(state="normal" if row is not None and self.audio else "disabled")
         self.line_hint.configure(text=(" • ".join(row["flags"]) or "Double-click to edit this line") if row
                                  else "Double-click a lyric to edit")
 
+    def _pick_lyric(self, event):
+        self.table.focus_set()
+        tags = self.table.tag_names(f"@{event.x},{event.y}")
+        self.selected_id = next((int(tag[4:]) for tag in tags if tag.startswith("cue_")), None)
+        self._select()
+
+    def _follow_lyrics(self, position):
+        active = next((key for key, row in self.visible_lyrics.items()
+                       if row["start"] <= position < row["end"]), None)
+        if active == self.active_lyric:
+            return
+        self.active_lyric = active
+        self.table.tag_remove("playing", "1.0", "end")
+        if active is not None:
+            ranges = self.table.tag_ranges(f"cue_{active}")
+            self.table.tag_add("playing", *ranges)
+            self.table.tag_raise("playing")
+            self.table.see(f"{ranges[-1]} - 1c")
+
     def _edit_at_pointer(self, event):
-        iid = self.table.identify_row(event.y)
-        if iid:
-            self.table.selection_set(iid)
-            self._select()
-            self._edit_selected()
+        self._pick_lyric(event)
+        self._edit_selected()
 
     def _edit_selected(self):
         if self.busy or self.selected_id is None:
@@ -1150,6 +1180,7 @@ class SongTranslatorTab(ttk.Frame):
         w, h = max(1, self.canvas.winfo_width()), max(1, self.canvas.winfo_height())
         self.canvas.delete("all")
         pos = self._position()
+        self._follow_lyrics(pos)
         ratio = min(1., max(0., pos/max(1e-6, self.duration)))
         if self.peaks:
             for i, peak in enumerate(self.peaks):

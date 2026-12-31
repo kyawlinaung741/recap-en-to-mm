@@ -15,7 +15,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from uuid import uuid4
 
-from song_translator_worker import EVENT, GPU_CHOICES, MODES, export_srt, export_subtitled_mp4, export_text, extract_audio, waveform, readable_subtitles, import_myanmar_srt, srt_time, write_json, parse_time, Translator
+from song_translator_worker import EVENT, GPU_CHOICES, MODES, export_srt, export_subtitled_mp4, export_text, extract_audio, custom_model_ids, waveform, readable_subtitles, import_myanmar_srt, srt_time, write_json, parse_time, Translator
 
 from recap_planner import GEMINI_MODEL_FALLBACK_CHAIN
 from ui_theme import BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER, SUCCESS, DANGER, ON_ACCENT
@@ -43,6 +43,9 @@ class SongTranslatorTab(ttk.Frame):
         self.run_state = "idle"
         self.log_lines = []
         self.installed_models = ()
+        self.custom_models = ()
+        self.custom_url = tk.StringVar(value=saved.get("custom_url", "http://127.0.0.1:1234/v1"))
+        self.custom_model = tk.StringVar(value=saved.get("custom_model", ""))
         self.log_view = self.editor = None
         self.language = tk.StringVar(value=saved.get("language", "Auto-detect"))
         self.whisper = tk.StringVar(value=saved.get("whisper", "medium"))
@@ -75,7 +78,7 @@ class SongTranslatorTab(ttk.Frame):
         self._build()
         self._pump_job = self.after(100, self._pump)
         for key in ("output_folder", "language", "whisper", "device", "engine",
-                    "ollama_model", "gemini_model", "mode", "separate"):
+                    "ollama_model", "gemini_model", "custom_url", "custom_model", "mode", "separate"):
             getattr(self, key).trace_add("write", lambda *_, setting=key: self._remember_setting(setting))
 
     def _remember_setting(self, setting):
@@ -215,15 +218,14 @@ class SongTranslatorTab(ttk.Frame):
         setting(1, "ASR:", ttk.Entry(settings, textvariable=self.asr_name, style="Song.TEntry", width=13, state="readonly"))
         setting(2, "Model:", combo(settings, self.whisper, ("small", "medium", "large-v3", "turbo"), 13))
         setting(3, "GPU chips:", combo(settings, self.device, GPU_CHOICES, 22))
-        engines = tk.Frame(settings, bg=PANEL)
-        for value in ("Ollama", "Gemini"):
-            track(ttk.Radiobutton(engines, text=value, variable=self.engine, value=value,
-                                  style="Song.TRadiobutton", command=self._engine_changed)).pack(side="left", padx=(0, 5))
-        setting(4, "Translation:", engines)
+        provider = combo(settings, self.engine, ("Ollama", "Gemini", "Custom AI"), 16)
+        provider.bind("<<ComboboxSelected>>", self._engine_changed)
+        setting(4, "Translation AI", provider)
         self.model_entry = track(ttk.Combobox(settings, textvariable=self.ollama_model, style="Song.TCombobox", width=13))
         setting(5, "Model:", self.model_entry)
         self.refresh_models = track(button(settings, "Refresh Ollama models", self._refresh_models))
         self.refresh_models.grid(row=6, column=1, sticky="ew", pady=(0, 5))
+        track(button(settings, "Custom AI settings…", self._custom_settings)).grid(row=12, column=0, columnspan=2, sticky="ew")
         setting(7, "Style:", combo(settings, self.mode, MODES, 13))
         label(settings, "✓  Preserve meaning & imagery", foreground=ACCENT).grid(
             row=8, column=0, columnspan=2, sticky="w", pady=(8, 5))
@@ -419,7 +421,7 @@ class SongTranslatorTab(ttk.Frame):
         if self.busy:
             return
         window, body = self._settings_window("AI model manager", 300)
-        engine = tk.StringVar(value=self.engine.get())
+        engine = tk.StringVar(value=self.engine.get() if self.engine.get() != "Custom AI" else "Ollama")
         ollama = tk.StringVar(value=self.ollama_model.get())
         gemini = tk.StringVar(value=self.gemini_model.get())
         ttk.Label(body, text="Provider").grid(row=1, column=0, sticky="w", pady=6)
@@ -563,14 +565,48 @@ class SongTranslatorTab(ttk.Frame):
         ttk.Button(actions, text="Apply", style="Accent.TButton", command=save_options).pack(side="right", padx=8)
         window.grab_set()
 
-    def _engine_changed(self):
-        gemini = self.engine.get() == "Gemini"
-        self.model_entry.configure(textvariable=self.gemini_model if gemini else self.ollama_model,
-                                   values=GEMINI_MODEL_FALLBACK_CHAIN if gemini else self.installed_models)
-        self.refresh_models.configure(state="disabled" if gemini else "normal")
+    def _selected_model(self):
+        return {"Gemini": self.gemini_model, "Ollama": self.ollama_model,
+                "Custom AI": self.custom_model}[self.engine.get()]
+
+    def _engine_changed(self, _event=None):
+        engine = self.engine.get()
+        models = {"Gemini": GEMINI_MODEL_FALLBACK_CHAIN, "Ollama": self.installed_models,
+                  "Custom AI": self.custom_models}[engine]
+        self.model_entry.configure(textvariable=self._selected_model(), values=models)
+        self.refresh_models.configure(text="Refresh models", state="disabled" if engine == "Gemini" else "normal")
+        if engine == "Custom AI" and not models:
+            self._refresh_models()
+
+    def _custom_settings(self):
+        window, body = self._settings_window("Custom AI", 240)
+        url = tk.StringVar(value=self.custom_url.get())
+        ttk.Label(body, text="OpenAI-compatible API URL (including /v1)").grid(row=1, column=0, columnspan=2, sticky="w")
+        ttk.Entry(body, textvariable=url).grid(row=2, column=0, columnspan=2, sticky="ew", pady=8)
+        ttk.Label(body, text="Optional API key: SONG_CUSTOM_API_KEY in the selected .env",
+                  wraplength=390).grid(row=3, column=0, columnspan=2, sticky="w")
+
+        def connect():
+            self.custom_url.set(url.get().strip().rstrip("/"))
+            self.custom_models = ()
+            self.custom_model.set("")
+            self.engine.set("Custom AI")
+            self._engine_changed()
+            window.destroy()
+
+        ttk.Button(body, text="Save and load models", command=connect).grid(row=4, column=1, sticky="e", pady=8)
 
     def _refresh_models(self):
+        engine = self.engine.get()
+        url, env_path = self.custom_url.get(), self.env_path()
         def fetch():
+            if engine == "Custom AI":
+                try:
+                    names = custom_model_ids(url, env_path)
+                    self.events.put(dict(kind="custom_models", url=url, names=names))
+                except Exception as exc:
+                    self.events.put(dict(kind="log", text=f"Custom AI model list failed: {type(exc).__name__}"))
+                return
             try:
                 import requests
                 session = requests.Session()
@@ -672,7 +708,7 @@ class SongTranslatorTab(ttk.Frame):
         if not source.is_file():
             messagebox.showerror("Song Translator", "Choose a valid local file.")
             return
-        model = (self.gemini_model if self.engine.get() == "Gemini" else self.ollama_model).get().strip()
+        model = self._selected_model().get().strip()
         if not model:
             messagebox.showerror("Song Translator", "Enter the model name first.")
             return
@@ -692,7 +728,7 @@ class SongTranslatorTab(ttk.Frame):
         config = {"source": str(source.resolve()), "folder": str(self.folder), "ffmpeg": self.tool("ffmpeg"),
                   "language": LANGUAGES.get(self.language.get(), "auto"), "whisper": self.whisper.get(),
                   "device": self.device.get(), "engine": self.engine.get(), "model": model,
-                  "env_path": self.env_path(), "gemini_model": self.gemini_model.get().strip(), "mode": self.mode.get(), "separate": self.separate.get(),
+                  "env_path": self.env_path(), "custom_url": self.custom_url.get(), "gemini_model": self.gemini_model.get().strip(), "mode": self.mode.get(), "separate": self.separate.get(),
                   "ollama_prompt": self.ollama_prompt, "gemini_prompt": self.gemini_prompt, "temperature": self.temperature,
                   "keep_names": self.keep_names, "romanize": self.romanize}
         self.cfg["song_translator"].update({"ollama_prompt": self.ollama_prompt, "gemini_prompt": self.gemini_prompt, "temperature": self.temperature,
@@ -776,6 +812,14 @@ class SongTranslatorTab(ttk.Frame):
                 self._log(event["text"])
                 if kind != "log":
                     self.status.set(event["text"])
+            elif kind == "custom_models":
+                if event["url"] == self.custom_url.get():
+                    self.custom_models = tuple(event["names"])
+                    if self.engine.get() == "Custom AI":
+                        self.model_entry.configure(values=self.custom_models)
+                        if not self.custom_model.get() and self.custom_models:
+                            self.custom_model.set(self.custom_models[0])
+                    self._log(f"Custom AI: {len(self.custom_models)} models found.")
             elif kind == "models":
                 self.installed_models = tuple(event["names"])
                 if self.engine.get() == "Ollama" and not self.busy:
@@ -977,8 +1021,8 @@ class SongTranslatorTab(ttk.Frame):
             if not messagebox.askyesno("Retranslate", f"Send this line to {self.engine.get()} for translation?", parent=window):
                 return
             config = {"engine": self.engine.get(),
-                      "model": (self.gemini_model if self.engine.get() == "Gemini" else self.ollama_model).get(),
-                      "env_path": self.env_path(), "temperature": self.temperature,
+                      "model": self._selected_model().get(),
+                      "env_path": self.env_path(), "custom_url": self.custom_url.get(), "temperature": self.temperature,
                       "ollama_prompt": self.ollama_prompt, "gemini_prompt": self.gemini_prompt, "keep_names": self.keep_names, "romanize": self.romanize}
             mode = self.mode.get()
             result = queue.Queue()

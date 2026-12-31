@@ -519,6 +519,31 @@ def apply_translation(rows, response):
             row["flags"].append("Check Myanmar text")
 
 
+def custom_endpoint(url, env_path):
+    from urllib.parse import urlsplit
+    from dotenv import dotenv_values
+
+    url = url.strip().rstrip("/")
+    info = urlsplit(url)
+    if (info.scheme not in ("http", "https") or not info.hostname or info.username
+            or info.password or info.query or info.fragment):
+        raise ValueError("Enter an OpenAI-compatible API base URL, including /v1.")
+    key = (dotenv_values(env_path).get("SONG_CUSTOM_API_KEY") if env_path else None)
+    if key and info.scheme != "https" and info.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError("Use HTTPS for a remote Custom AI server with an API key.")
+    return url, {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def custom_model_ids(url, env_path):
+    import requests
+
+    base, headers = custom_endpoint(url, env_path)
+    response = requests.get(base + "/models", headers=headers, timeout=10, allow_redirects=False)
+    response.raise_for_status()
+    return sorted({item["id"] for item in response.json()["data"]
+                   if isinstance(item.get("id"), str) and item["id"]})
+
+
 class Translator:
     def __init__(self, config):
         prompt_key = "gemini_prompt" if config["engine"] == "Gemini" else "ollama_prompt"
@@ -543,6 +568,10 @@ class Translator:
                      and not str(m.get("name", "")).endswith(":cloud")}
             if self.model not in names and self.model + ":latest" not in names:
                 raise RuntimeError("Model not installed in Ollama. Run ollama list; use its exact model name. No automatic downloads.")
+        elif self.engine == "Custom AI":
+            import requests
+            self.session = requests.Session()
+            self.base, self.custom_headers = custom_endpoint(config["custom_url"], config["env_path"])
         elif self.engine == "Gemini":
             from dotenv import load_dotenv
             load_dotenv(config["env_path"], override=True)
@@ -600,6 +629,13 @@ class Translator:
                     delay = 5 * attempt
                     emit("log", text=f"Ollama {type(exc).__name__}; retry {attempt}/2 in {delay}s.")
                     time.sleep(delay)
+        if self.engine == "Custom AI":
+            reply = self.session.post(self.base + "/chat/completions", headers=self.custom_headers,
+                json={"model": self.model, "messages": [{"role": "user", "content": prompt}],
+                      "temperature": self.temperature, "response_format": {"type": "json_object"}},
+                timeout=(10, 180), allow_redirects=False)
+            reply.raise_for_status()
+            return parse_json(reply.json()["choices"][0]["message"]["content"])
         contents = prompt if audio is None else [prompt, self.types.Part.from_bytes(data=audio, mime_type="audio/wav")]
         from httpx import TransportError
         from recap_planner import GEMINI_MODEL_FALLBACK_CHAIN
@@ -800,7 +836,7 @@ def main(config):
     emit("status", text="Checking translation engine (no Ollama model downloads)")
     translator = Translator(config)
     reviewer = (Translator({**config, "engine": "Gemini", "model": config["gemini_model"]})
-                if config["engine"] == "Ollama" and config.get("gemini_model") else None)
+                if config["engine"] in ("Ollama", "Custom AI") and config.get("gemini_model") else None)
     emit("progress", percent=2, text="Preparing audio")
     extract_audio(config["ffmpeg"], source, audio)
     duration, peaks = waveform(audio)

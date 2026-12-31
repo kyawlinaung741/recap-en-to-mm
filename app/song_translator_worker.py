@@ -338,7 +338,7 @@ def verify_intel_onsets(rows, intel_rows, duration):
     for index, cue in enumerate(checked):
         key = opening(cue["original"])
         candidates = [start for start in anchors.get(key, ()) if abs(start - cue["start"]) <= 1.5]
-        if len(candidates) != 1 or not cue.get("word_timing"):
+        if len(candidates) != 1 or not cue.get("word_timing") or cue.get("acoustic_timing"):
             continue
         start = candidates[0]
         previous_end = checked[index - 1]["end"] if index else 0
@@ -348,6 +348,46 @@ def verify_intel_onsets(rows, intel_rows, duration):
             adjusted += 1
     emit("log", text=f"Intel checked NVIDIA subtitle timing: {adjusted}/{len(checked)} onsets adjusted.")
     return checked
+
+
+def realign_nvidia_cues(model, path, rows, language, duration):
+    """Align known source phrases acoustically in small windows on the loaded GPU."""
+    import numpy as np
+    from faster_whisper.audio import pad_or_trim
+    from faster_whisper.tokenizer import Tokenizer
+
+    tokenizer = Tokenizer(model.hf_tokenizer, model.model.is_multilingual,
+                          task="transcribe", language=language)
+    adjusted = 0
+    with wave.open(str(path), "rb") as audio:
+        rate = audio.getframerate()
+        for index, cue in enumerate(rows):
+            if not cue.get("word_timing"):
+                continue
+            start, end = cue["start"], cue["end"]
+            left = max(0., start - 1.25)
+            right = min(duration, end + 1.25)
+            first = int(left * rate)
+            audio.setpos(first)
+            samples = np.frombuffer(audio.readframes(int(right * rate) - first),
+                                    dtype="<i2").astype(np.float32) / 32768
+            features = model.feature_extractor(samples)
+            tokens = tokenizer.encode(" " + cue["original"].strip())
+            results = model.find_alignment(tokenizer, [tokens], model.encode(pad_or_trim(features)),
+                                           len(samples) // model.feature_extractor.hop_length)
+            words = results[0] if results else []
+            if not words or min(words[0]["probability"], words[-1]["probability"]) < .55:
+                continue
+            onset = round(first / rate + words[0]["start"], 3)
+            offset = round(first / rate + words[-1]["end"], 3)
+            previous_end = rows[index-1]["end"] if index else 0.
+            next_start = rows[index+1]["start"] if index+1 < len(rows) else duration
+            if (previous_end <= onset < offset <= next_start and onset >= left + .10
+                    and offset <= right - .10 and abs(onset-start) <= .8 and abs(offset-end) <= .8):
+                if (onset, offset) != (start, end):
+                    cue.update(start=onset, end=offset, word_timing=[onset, offset], acoustic_timing=True)
+                    adjusted += 1
+    emit("log", text=f"NVIDIA acoustic alignment: {adjusted}/{len(rows)} subtitle timings adjusted.")
 
 
 def transcribe_song(path, model, language, device, duration):
@@ -386,6 +426,11 @@ def transcribe_song(path, model, language, device, duration):
                                  "word_timing": [phrase_start, phrase_end] if seg.words and "Check subtitle onset: no word timestamps" not in flags else None,
                                  "avg_logprob": getattr(seg, "avg_logprob", None)})
                 emit("progress", percent=20 + min(30, 30*end/max(duration, 1)), text="Transcribing")
+            emit("status", text="Checking subtitle timing against the singing audio")
+            try:
+                realign_nvidia_cues(service._model, path, rows, str(info.language), duration)
+            except (AttributeError, TypeError, IndexError, RuntimeError, ValueError, OSError) as exc:
+                emit("log", text=f"Acoustic alignment unavailable; keeping Whisper timing ({type(exc).__name__}).")
             return rows, str(info.language)
         finally:
             service._model = None
@@ -434,6 +479,8 @@ def transcribe_song(path, model, language, device, duration):
 
 
 def parse_json(text):
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("AI returned no JSON text.")
     text = text.strip()
     if text.startswith("```"):
         text = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", text, flags=re.I)
@@ -442,6 +489,8 @@ def parse_json(text):
 
 def apply_translation(rows, response):
     """Reject mismatched IDs; never let a language model change source text or time."""
+    if isinstance(response, list):
+        response = {"lines": response}
     if not isinstance(response, dict) or not isinstance(response.get("lines"), list):
         raise ValueError("AI must return a JSON lines array.")
     expected = {r["id"] for r in rows}

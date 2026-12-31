@@ -129,6 +129,23 @@ class SongTranslatorTab(ttk.Frame):
     def busy(self):
         return self.proc is not None
 
+    def _combo(self, parent, **options):
+        options.pop("style", None)
+        widget = ttk.Combobox(parent, **options)
+        style_name = f"{widget.winfo_id()}.Song.TCombobox"
+
+        def fit_choices():
+            popup = widget.tk.call("ttk::combobox::PopdownWindow", str(widget))
+            font = tkfont.Font(root=widget, font=widget.tk.call(popup + ".f.l", "cget", "-font"))
+            requested = max((font.measure(value) + 36 for value in widget["values"]), default=0)
+            screen = widget.winfo_screenwidth()
+            width = max(widget.winfo_width(), min(requested, screen))
+            shift = min(0, screen - widget.winfo_rootx() - width)
+            ttk.Style(widget).configure(style_name, postoffset=(shift, 0, width-widget.winfo_width(), 0))
+
+        widget.configure(style=style_name, postcommand=fit_choices)
+        return widget
+
     def _build(self):
         """Source bar, three workspace panels and a fixed progress/export footer."""
         style = ttk.Style(self)
@@ -148,13 +165,15 @@ class SongTranslatorTab(ttk.Frame):
                         arrowcolor=FG, padding=5, bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
         style.map("Song.TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", FG)],
                   selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", FG)])
-        style.configure("Song.TButton", background=FIELD, foreground=FG, padding=(10, 7),
-                        bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER, font=("Segoe UI", 11))
-        style.map("Song.TButton", background=[("disabled", FIELD), ("active", BORDER)],
+        style.configure("Song.TButton", background="#274463", foreground="#f1f6ff", padding=(10, 6),
+                        bordercolor="#1a324c", lightcolor="#6488aa", darkcolor="#14283f",
+                        relief="raised", borderwidth=2, font=("Segoe UI", 11))
+        style.map("Song.TButton", background=[("disabled", FIELD), ("pressed", "#203953"), ("active", "#365b80")],
+                  relief=[("pressed", "sunken")],
                   foreground=[("disabled", MUTED)])
         style.configure("Song.Start.TButton", background=ACCENT, foreground=ON_ACCENT,
-                        font=("Segoe UI Semibold", 12), padding=(8, 10), bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT)
-        style.map("Song.Start.TButton", background=[("disabled", BORDER), ("active", ACCENT)])
+                        font=("Segoe UI Semibold", 12), padding=(8, 10), bordercolor=ACCENT, lightcolor=FG, darkcolor=BORDER, relief="raised", borderwidth=2)
+        style.map("Song.Start.TButton", background=[("disabled", BORDER), ("active", ACCENT)], relief=[("pressed", "sunken")])
         style.configure("Song.TRadiobutton", background=PANEL, foreground=FG, font=("Segoe UI", 11))
         style.configure("Song.TCheckbutton", background=PANEL, foreground=FG, font=("Segoe UI", 11))
         style.map("Song.TCheckbutton", background=[("active", PANEL)], indicatorcolor=[("selected", ACCENT), ("!selected", FIELD)])
@@ -180,7 +199,7 @@ class SongTranslatorTab(ttk.Frame):
             return widget
 
         def combo(parent, var, choices, width=10):
-            return track(ttk.Combobox(parent, textvariable=var, values=choices, state="readonly",
+            return track(self._combo(parent, textvariable=var, values=choices, state="readonly",
                                       style="Song.TCombobox", width=width), "readonly")
 
         self.columnconfigure(0, weight=1)
@@ -249,21 +268,6 @@ class SongTranslatorTab(ttk.Frame):
                 widget.place(in_=slot, relwidth=2/3, relheight=1)
                 widget.lift(slot)
 
-                def fit_choices():
-                    values = widget.cget("values")
-                    if not values:
-                        return
-                    popup = widget.tk.call("ttk::combobox::PopdownWindow", str(widget))
-                    font = tkfont.Font(root=widget, font=widget.tk.call(
-                        popup + ".f.l", "cget", "-font"))
-                    width = max(font.measure(value) for value in values) + 36
-                    width = min(width, widget.winfo_screenwidth())
-                    shift = min(0, widget.winfo_screenwidth() - widget.winfo_rootx() - width)
-                    ttk.Style(widget).configure(
-                        "Song.Fit.TCombobox",
-                        postoffset=(shift, 0, max(0, width-widget.winfo_width()), 0))
-
-                widget.configure(style="Song.Fit.TCombobox", postcommand=fit_choices)
             else:
                 widget.grid(row=row, column=1, sticky="ew", pady=5)
 
@@ -277,10 +281,10 @@ class SongTranslatorTab(ttk.Frame):
         provider = combo(settings, self.engine, ("Ollama", "Gemini", "Custom AI"), 16)
         provider.bind("<<ComboboxSelected>>", self._engine_changed)
         setting(4, "Translation AI", provider)
-        self.model_entry = track(ttk.Combobox(settings, textvariable=self.ollama_model, style="Song.TCombobox", width=13))
+        self.model_entry = track(self._combo(settings, textvariable=self.ollama_model, style="Song.TCombobox", width=13))
         setting(5, "Model:", self.model_entry, compact=True)
         self.refresh_models = track(button(settings, "Refresh Ollama models", self._refresh_models))
-        self.refresh_models.grid(row=6, column=1, sticky="ew", pady=(0, 5))
+        self.refresh_models.grid(row=6, column=1, sticky="w", pady=(0, 5))
         track(button(settings, "Custom AI settings…", self._custom_settings)).grid(row=12, column=0, columnspan=2, sticky="ew")
         setting(7, "Style:", combo(settings, self.mode, MODES, 13), compact=True)
         label(settings, "✓  Preserve meaning & imagery", foreground=ACCENT).grid(
@@ -481,17 +485,16 @@ class SongTranslatorTab(ttk.Frame):
         ollama = tk.StringVar(value=self.ollama_model.get())
         gemini = tk.StringVar(value=self.gemini_model.get())
         ttk.Label(body, text="Provider").grid(row=1, column=0, sticky="w", pady=6)
-        provider = ttk.Combobox(body, textvariable=engine, values=("Ollama", "Gemini"), state="readonly")
+        provider = self._combo(body, textvariable=engine, values=("Ollama", "Gemini"), state="readonly")
         provider.grid(row=1, column=1, sticky="ew", pady=6)
         ttk.Label(body, text="Model").grid(row=2, column=0, sticky="w", pady=6)
-        model = ttk.Combobox(body)
+        model = self._combo(body)
         model.grid(row=2, column=1, sticky="ew", pady=6)
         def sync(*_):
             model.configure(textvariable=ollama if engine.get() == "Ollama" else gemini,
-                            postcommand=lambda: model.configure(values=self.installed_models)
-                            if engine.get() == "Ollama" else model.configure(values=GEMINI_MODEL_FALLBACK_CHAIN))
+                            values=self.installed_models if engine.get() == "Ollama" else GEMINI_MODEL_FALLBACK_CHAIN)
             refresh.configure(state="normal" if engine.get() == "Ollama" else "disabled")
-        refresh = ttk.Button(body, text="Refresh installed Ollama models", command=self._refresh_models)
+        refresh = ttk.Button(body, text="Refresh installed Ollama models", style="Song.TButton", command=self._refresh_models)
         refresh.grid(row=3, column=1, sticky="ew", pady=6)
         ttk.Label(body, text="Refresh reads the local Ollama model list. No model is downloaded.",
                   wraplength=420).grid(row=4, column=0, columnspan=2, sticky="w", pady=8)
@@ -506,8 +509,8 @@ class SongTranslatorTab(ttk.Frame):
                 engine=self.engine.get(), ollama_model=self.ollama_model.get(), gemini_model=self.gemini_model.get())
             self.save()
             window.destroy()
-        ttk.Button(actions, text="Cancel", command=window.destroy).pack(side="right")
-        ttk.Button(actions, text="Save", style="Accent.TButton", command=save).pack(side="right", padx=8)
+        ttk.Button(actions, text="Cancel", style="Song.TButton", command=window.destroy).pack(side="right")
+        ttk.Button(actions, text="Save", style="Song.Start.TButton", command=save).pack(side="right", padx=8)
         sync()
         provider.bind("<<ComboboxSelected>>", sync)
         window.grab_set()
@@ -524,7 +527,7 @@ class SongTranslatorTab(ttk.Frame):
             (2, "GPU chips", device, GPU_CHOICES),
         ):
             ttk.Label(body, text=title).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=6)
-            ttk.Combobox(body, textvariable=var, values=choices, state="readonly").grid(
+            self._combo(body, textvariable=var, values=choices, state="readonly").grid(
                 row=row, column=1, sticky="ew", pady=6)
         ttk.Checkbutton(body, text="Separate vocals with Demucs (optional)", variable=separate).grid(
             row=3, column=0, columnspan=2, sticky="w", pady=8)
@@ -542,8 +545,8 @@ class SongTranslatorTab(ttk.Frame):
                 whisper=whisper.get(), device=device.get(), separate=separate.get())
             self.save()
             window.destroy()
-        ttk.Button(actions, text="Cancel", command=window.destroy).pack(side="right")
-        ttk.Button(actions, text="Save", style="Accent.TButton", command=save).pack(side="right", padx=8)
+        ttk.Button(actions, text="Cancel", style="Song.TButton", command=window.destroy).pack(side="right")
+        ttk.Button(actions, text="Save", style="Song.Start.TButton", command=save).pack(side="right", padx=8)
         window.grab_set()
 
     def _translation_options(self):
@@ -577,7 +580,7 @@ class SongTranslatorTab(ttk.Frame):
         gemini = prompt_editor("Gemini translation / review", self.gemini_prompt)
         ttk.Label(body, text="Style").grid(row=3, column=0, sticky="w")
         mode = tk.StringVar(value=self.mode.get())
-        ttk.Combobox(body, textvariable=mode, values=MODES, state="readonly").grid(row=3, column=1, sticky="ew")
+        self._combo(body, textvariable=mode, values=MODES, state="readonly").grid(row=3, column=1, sticky="ew")
         ttk.Label(body, text="Temperature").grid(row=4, column=0, sticky="w", pady=8)
         temp = tk.StringVar(value=str(self.temperature))
         ttk.Spinbox(body, from_=0, to=1, increment=0.05, textvariable=temp, width=8).grid(row=4, column=1, sticky="w")
@@ -616,9 +619,9 @@ class SongTranslatorTab(ttk.Frame):
                          keep_names=self.keep_names, romanize=self.romanize)
             self.save()
             window.destroy()
-        ttk.Button(actions, text="Reset defaults", command=reset).pack(side="left")
-        ttk.Button(actions, text="Cancel", command=window.destroy).pack(side="right")
-        ttk.Button(actions, text="Apply", style="Accent.TButton", command=save_options).pack(side="right", padx=8)
+        ttk.Button(actions, text="Reset defaults", style="Song.TButton", command=reset).pack(side="left")
+        ttk.Button(actions, text="Cancel", style="Song.TButton", command=window.destroy).pack(side="right")
+        ttk.Button(actions, text="Apply", style="Song.Start.TButton", command=save_options).pack(side="right", padx=8)
         window.grab_set()
 
     def _selected_model(self):
@@ -663,7 +666,7 @@ class SongTranslatorTab(ttk.Frame):
             self._engine_changed()
             window.destroy()
 
-        ttk.Button(body, text="Save and load models", command=connect).grid(row=5, column=1, sticky="e", pady=8)
+        ttk.Button(body, text="Save and load models", style="Song.TButton", command=connect).grid(row=5, column=1, sticky="e", pady=8)
 
     def _refresh_models(self):
         engine = self.engine.get()
@@ -1126,7 +1129,7 @@ class SongTranslatorTab(ttk.Frame):
                     translation.insert("1.0", value)
             threading.Thread(target=work, daemon=True).start()
             window.after(150, receive)
-        retry_button = ttk.Button(actions, text="Retranslate line", command=retranslate)
+        retry_button = ttk.Button(actions, text="Retranslate line", style="Song.TButton", command=retranslate)
         retry_button.pack(side="left")
         ttk.Button(actions, text="Cancel", style="Song.TButton", command=window.destroy).pack(side="right")
         ttk.Button(actions, text="Apply line edit / mark reviewed", style="Song.Start.TButton",

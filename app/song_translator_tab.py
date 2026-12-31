@@ -15,7 +15,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from uuid import uuid4
 
-from song_translator_worker import EVENT, MODES, export_srt, export_subtitled_mp4, export_text, srt_time, write_json, parse_time, Translator
+from song_translator_worker import EVENT, MODES, export_srt, export_subtitled_mp4, export_text, extract_audio, waveform, srt_time, write_json, parse_time, Translator
 
 from ui_theme import BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER, SUCCESS, DANGER, ON_ACCENT
 LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese": "ja",
@@ -30,6 +30,8 @@ class SongTranslatorTab(ttk.Frame):
         self.env_path, self.can_start = env_path, can_start
         saved = cfg.get("song_translator") or {}
         self.source = tk.StringVar()
+        self.preview_token = None
+        self.preview_audio = None
         self.target = tk.StringVar(value="Myanmar")
         self.asr_name = tk.StringVar(value="Faster Whisper")
         self.output_folder = tk.StringVar(value=saved.get("output_folder") or str(jobs_dir.parent / "output"))
@@ -536,8 +538,51 @@ class SongTranslatorTab(ttk.Frame):
 
     def _browse(self):
         path = filedialog.askopenfilename(filetypes=[("Audio / video", "*.mp3 *.wav *.m4a *.flac *.ogg *.aac *.mp4 *.mkv *.webm *.mov"), ("All", "*.*")])
-        if path:
-            self.source.set(path)
+        if not path or self.busy:
+            return
+        self._stop_audio()
+        self.source.set(path)
+        if self.preview_audio:
+            self.preview_audio.unlink(missing_ok=True)
+            self.preview_audio.with_suffix(".playback.wav").unlink(missing_ok=True)
+            self.preview_audio = None
+        self.rows, self.context, self.peaks = [], "", []
+        self.audio, self.duration, self.selected_id = None, 0., None
+        self.play_offset = 0.
+        self.run_state = "idle"
+        self.percent.set(0)
+        self._refresh()
+        self.play_button.configure(state="disabled")
+        self._draw_wave()
+        self.status.set("Preparing preview…")
+        token = self.preview_token = uuid4().hex
+        ffmpeg, ffprobe = self.tool("ffmpeg"), self.tool("ffprobe")
+
+        def prepare_preview():
+            import tempfile
+            from core import probe_video_size
+            preview = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
+                    preview = Path(handle.name)
+                extract_audio(ffmpeg, Path(path), preview)
+                duration, peaks = waveform(preview)
+                try:
+                    width, height = probe_video_size(ffprobe, Path(path))
+                    video = bool(width and height)
+                except (OSError, RuntimeError, ValueError):
+                    video = False
+                if self.closed:
+                    preview.unlink(missing_ok=True)
+                    return
+                self.events.put(dict(kind="source_preview", token=token, path=preview,
+                                     duration=duration, peaks=peaks, video=video))
+            except (OSError, RuntimeError, ValueError) as exc:
+                if preview:
+                    preview.unlink(missing_ok=True)
+                self.events.put(dict(kind="source_preview", token=token, error=str(exc)))
+
+        threading.Thread(target=prepare_preview, daemon=True).start()
 
     def _browse_output(self):
         path = filedialog.askdirectory(initialdir=self.output_folder.get() or str(self.jobs_dir.parent))
@@ -688,6 +733,22 @@ class SongTranslatorTab(ttk.Frame):
                 if self.engine.get() == "Ollama" and not self.busy:
                     self.model_entry.configure(values=event["names"])
                     self.status.set(f"{len(event['names'])} installed local Ollama models")
+            elif kind == "source_preview":
+                if event["token"] != self.preview_token or self.busy:
+                    if "path" in event:
+                        event["path"].unlink(missing_ok=True)
+                    continue
+                if "error" in event:
+                    self.status.set("Preview unavailable")
+                    self._log(event["error"])
+                    continue
+                self.audio = self.preview_audio = event["path"]
+                self.duration, self.peaks = event["duration"], event["peaks"]
+                self.play_button.configure(state="normal")
+                self._draw_wave()
+                self.status.set("Preview ready · Start Translation when ready")
+                if event["video"]:
+                    self._video_review()
             elif kind == "audio":
                 self.audio, self.duration, self.peaks = Path(event["path"]), event["duration"], event["peaks"]
                 self.play_button.configure(state="normal")
@@ -1051,7 +1112,8 @@ class SongTranslatorTab(ttk.Frame):
         try:
             import winsound
             self._stop_audio()
-            clip = self.folder / "playback.wav"
+            clip = (self.audio.with_suffix(".playback.wav") if self.audio == self.preview_audio
+                    else self.folder / "playback.wav")
             with wave.open(str(self.audio), "rb") as src:
                 rate = src.getframerate()
                 src.setpos(min(src.getnframes(), int(start*rate)))
@@ -1087,4 +1149,7 @@ class SongTranslatorTab(ttk.Frame):
         except (AttributeError, tk.TclError):
             pass
         self._stop_audio()
+        if self.preview_audio:
+            self.preview_audio.unlink(missing_ok=True)
+            self.preview_audio.with_suffix(".playback.wav").unlink(missing_ok=True)
         self._stop()

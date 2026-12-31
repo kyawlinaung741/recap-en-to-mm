@@ -1,6 +1,7 @@
 """User-supplied audio -> editable timestamped Myanmar lyrics. Separate process, no TTS."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import gc
 import io
 import json
@@ -17,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 EVENT = "@@SONG_EVENT@@"
+GPU_CHOICES = ("NVIDIA CUDA", "Intel UHD (tiny)", "Both Intel / NVIDIA GPU")
 MODES = ("Literal", "Natural", "Poetic", "Natural + Poetic", "Natural, singable")
 MODE_INSTRUCTIONS = {
     "Natural, singable": "Use natural, concise Burmese with a lyrical flow. Preserve the meaning; do not force rhyme or claim exact melody alignment.",
@@ -225,6 +227,34 @@ def timed_phrases(segment):
         yield group[0].start, group[-1].end, "".join(item.word for item in group).strip()
 
 
+def verify_intel_onsets(rows, intel_rows, duration):
+    """Use only nearby, unambiguous matches at the start of an Intel segment."""
+    def opening(text):
+        return tuple(re.findall(r"\w+", text.casefold())[:4])
+
+    anchors = {}
+    for cue in intel_rows:
+        key = opening(cue["original"])
+        if len(key) >= 3:
+            anchors.setdefault(key, []).append(cue["start"])
+
+    checked = align_subtitle_times(rows, duration)
+    adjusted = 0
+    for index, cue in enumerate(checked):
+        key = opening(cue["original"])
+        candidates = [start for start in anchors.get(key, ()) if abs(start - cue["start"]) <= 1.5]
+        if len(candidates) != 1 or not cue.get("word_timing"):
+            continue
+        start = candidates[0]
+        previous_end = checked[index - 1]["end"] if index else 0
+        if previous_end <= start < cue["end"] and start != cue["start"]:
+            cue["start"] = start
+            cue["word_timing"] = [start, cue["end"]]
+            adjusted += 1
+    emit("log", text=f"Intel checked NVIDIA subtitle timing: {adjusted}/{len(checked)} onsets adjusted.")
+    return checked
+
+
 def transcribe_song(path, model, language, device, duration):
     from recap_runtime.services.whisper_service import WhisperTimestampService
     def attempt():
@@ -265,6 +295,29 @@ def transcribe_song(path, model, language, device, duration):
         finally:
             service._model = None
             gc.collect()
+    if device == GPU_CHOICES[2]:
+        emit("status", text="NVIDIA is transcribing; Intel is checking timing independently.")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            nvidia = pool.submit(attempt)
+            intel = pool.submit(transcribe_intel, path, language, duration)
+            results, failures = [], []
+            for name, task in (("NVIDIA", nvidia), ("Intel", intel)):
+                try:
+                    rows, detected = task.result()
+                    if not rows:
+                        raise RuntimeError("No usable lyrics detected.")
+                    results.append((rows, detected))
+                except (ImportError, RuntimeError, OSError, ValueError) as exc:
+                    failures.append(f"{name}: {exc}")
+                    emit("log", text=failures[-1])
+        if not results:
+            raise RuntimeError("Both GPU transcription attempts failed. " + " | ".join(failures))
+        if len(results) == 1:
+            emit("log", text="Using the successful GPU only; independent timing check unavailable.")
+            return results[0]
+        rows, detected = results[0]
+        return verify_intel_onsets(rows, results[1][0], duration), detected
+
     gpu_paths = [
         ("NVIDIA CUDA", attempt),
         ("Intel UHD", lambda: transcribe_intel(path, language, duration)),

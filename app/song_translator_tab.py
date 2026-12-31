@@ -15,7 +15,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from uuid import uuid4
 
-from song_translator_worker import EVENT, MODES, export_srt, export_subtitled_mp4, export_text, extract_audio, waveform, align_subtitle_times, srt_time, write_json, parse_time, Translator
+from song_translator_worker import EVENT, GPU_CHOICES, MODES, export_srt, export_subtitled_mp4, export_text, extract_audio, waveform, align_subtitle_times, srt_time, write_json, parse_time, Translator
 
 from ui_theme import BG, PANEL, FIELD, FG, MUTED, ACCENT, BORDER, SUCCESS, DANGER, ON_ACCENT
 LANGUAGES = {"Auto-detect": "auto", "English": "en", "Chinese": "zh", "Japanese": "ja",
@@ -44,7 +44,7 @@ class SongTranslatorTab(ttk.Frame):
         self.log_view = self.editor = None
         self.language = tk.StringVar(value=saved.get("language", "Auto-detect"))
         self.whisper = tk.StringVar(value=saved.get("whisper", "medium"))
-        self.device = tk.StringVar(value="Intel UHD (tiny)" if saved.get("device") == "Intel UHD (tiny)" else "NVIDIA CUDA")
+        self.device = tk.StringVar(value=saved["device"] if saved.get("device") in GPU_CHOICES else GPU_CHOICES[0])
         self.engine = tk.StringVar(value=saved.get("engine", "Ollama"))
         self.ollama_model = tk.StringVar(value=saved.get("ollama_model", "qwen3-local:8b"))
         self.gemini_model = tk.StringVar(value=saved.get("gemini_model", cfg.get("gemini_text_model", "gemini-4-hydrogen")))
@@ -198,7 +198,7 @@ class SongTranslatorTab(ttk.Frame):
         setting(0, "Vocal separation:", separation)
         setting(1, "ASR:", ttk.Entry(settings, textvariable=self.asr_name, style="Song.TEntry", width=13, state="readonly"))
         setting(2, "Model:", combo(settings, self.whisper, ("small", "medium", "large-v3", "turbo"), 13))
-        setting(3, "Device:", combo(settings, self.device, ("NVIDIA CUDA", "Intel UHD (tiny)"), 13))
+        setting(3, "GPU chips:", combo(settings, self.device, GPU_CHOICES, 22))
         engines = tk.Frame(settings, bg=PANEL)
         for value in ("Ollama", "Gemini"):
             track(ttk.Radiobutton(engines, text=value, variable=self.engine, value=value,
@@ -416,7 +416,7 @@ class SongTranslatorTab(ttk.Frame):
         separate = tk.BooleanVar(value=self.separate.get())
         for row, title, var, choices in (
             (1, "Whisper model", whisper, ("small", "medium", "large-v3", "turbo")),
-            (2, "Device", device, ("NVIDIA CUDA", "Intel UHD (tiny)")),
+            (2, "GPU chips", device, GPU_CHOICES),
         ):
             ttk.Label(body, text=title).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=6)
             ttk.Combobox(body, textvariable=var, values=choices, state="readonly").grid(

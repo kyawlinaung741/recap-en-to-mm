@@ -186,6 +186,11 @@ def join_english_lyric_fragments(rows):
 
 
 LYRIC_WORD_ORDER = (
+    "For a standalone lyric cue 'After you' (with or without punctuation), read the surrounding lyrics "
+    "and song context. If it refers to life after a loved one left or is no longer present, "
+    "translate the cue as «မင်းမရှိတော့တဲ့နောက်». Respect the established pronoun if the singer's voice "
+    "calls for a different one. For a genuine sequence of actions or a polite invitation, "
+    "translate the actual meaning instead. Keep the cue ID and timestamps unchanged. "
     "Translate the meaning in context with natural Burmese word order. "
     "Reorder clauses as needed; do not mechanically follow or reverse English word order. "
     "Prefer concise lyrical wording in non-Literal modes. Review several adjacent cues together for cadence. Avoid repeatedly ending adjacent cues with တယ်, သည် or ပါ unless the source deliberately repeats. Keep တယ် when it sounds right. Where meaning and tone allow, end with an image, a short phrase, or a natural lyrical pause. Do not mechanically remove or substitute endings. "
